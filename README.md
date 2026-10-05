@@ -121,6 +121,41 @@ Useful events:
 
 The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links) and `browser_unavailable`.
 
+### Log format
+
+Every line is one JSON object with these fields:
+
+| Field | Meaning |
+|-------|---------|
+| `ts` | UTC timestamp, `yyyy-MM-ddTHH:mm:ssZ`. |
+| `level` | `debug`, `info` or `warning`. |
+| `event` | The event name from the tables above. |
+
+The remaining fields depend on the event. Lists are comma-separated strings. Example lines from a `resolve` run:
+
+```json
+{"ts":"2026-10-05T18:00:02Z","level":"info","event":"resolve.queue","count":12}
+{"ts":"2026-10-05T18:00:04Z","level":"info","event":"record.ok","number":241,"url":"https://linkfire.com/some-artist","fields":"spotify_url,deezer_url","elapsed_ms":2531}
+{"ts":"2026-10-05T18:00:05Z","level":"info","event":"resolve.progress","done":1,"total":12}
+{"ts":"2026-10-05T18:01:07Z","level":"warning","event":"record.fail","number":305,"url":"https://linkfire.com/some-artist","kind":"blocked","status":429,"detail":null,"elapsed_ms":61204}
+{"ts":"2026-10-05T18:01:07Z","level":"warning","event":"run.stop","reason":"blocked"}
+{"ts":"2026-10-05T18:01:07Z","level":"info","event":"push.ok","commit":"3f2a9c1","message":"resolution: 1 resolved, 0 retained"}
+{"ts":"2026-10-05T18:01:07Z","level":"info","event":"run.end","outcome":"stopped_pushed","exit":2}
+```
+
+Values are illustrative; the event names, field names and outcome names are the ones the app emits.
+
+Useful ways to read the log:
+
+- Follow a single record: filter on its `number`, for example `jq 'select(.number == 241)'`.
+- Find the first failure: `jq 'select(.level == "warning")'`.
+- See what a run did with each page or Linkfire request: set `LOG_LEVEL=debug` and read `catalogue.page`, `resolve.navigate` and `github.request`.
+- A browser timeout's `detail` names the stage that timed out. A `record.fail` with `kind` `timeout` and no `detail` means the detail was not captured.
+
+`elapsed_ms` on `record.*` includes the `LINKFIRE_PAUSE_MS` wait before the navigation, so use `resolve.navigate` to see how long the page itself took.
+
+Secrets are never logged: not the token, not `Authorization` headers, not GitHub or HTTP response bodies, and not page HTML.
+
 ## Behaviour to know about
 
 - Each run commits at most once, so a run either records its changes or nothing.
