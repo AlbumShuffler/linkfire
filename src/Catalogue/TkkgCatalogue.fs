@@ -109,15 +109,22 @@ let private validate (entries: CandidateRecord list) (errors: string list) : Res
     | [] -> Ok entries
     | all -> Error all
 
+/// One attempted catalogue page. A failed download is reported as one error and no entries.
+type PageReport = { Page: int; Url: string; Entries: int; Errors: int }
+
 /// Walks the catalogue pages in order. Stops at the first page without entries, or at a page whose entries
 /// were all seen already (the site repeating itself). Any fetch, parse or duplicate error fails the whole crawl.
-let crawl (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+/// `observe` is called once per attempted page, in order.
+let crawlObserved (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
     let rec step (index: int) (acc: CandidateRecord list) (errors: string list) =
         task {
             match! fetchPage index with
-            | Error e -> return Error (errors @ [ $"page %i{index}: %s{e}" ])
+            | Error e ->
+                observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1 }
+                return Error (errors @ [ $"page %i{index}: %s{e}" ])
             | Ok html ->
                 let page = parsePage html
+                observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length }
                 let errors = errors @ (page.Errors |> List.map (fun e -> $"page %i{index}: %s{e}"))
                 let seen = acc |> List.map _.Number |> Set.ofList
                 let isRepeat = not page.Entries.IsEmpty && page.Entries |> List.forall (fun e -> seen.Contains e.Number)
@@ -125,3 +132,6 @@ let crawl (fetchPage: int -> Task<Result<string, string>>) : Task<Result<Candida
                 else return! step (index + 1) (acc @ page.Entries) errors
         }
     step 0 [] []
+
+let crawl (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+    crawlObserved ignore fetchPage

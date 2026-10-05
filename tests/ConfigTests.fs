@@ -30,7 +30,7 @@ let ``defaults are applied for resolve`` () =
     config.GitHub.Ref |> should equal "main"
     config.GitHub.Repo.ToString() |> should equal "owner/records"
     config.LogLevel |> should equal Info
-    config.LinkfirePauseMs |> should equal 2500
+    config.LinkfirePauseMs |> should equal 60000
 
 [<Fact>]
 let ``a missing token is reported`` () =
@@ -54,7 +54,7 @@ let ``log level accepts info and debug only`` () =
 let ``pause must be a non-negative integer for resolve only`` () =
     load "resolve" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> errorsOf |> should haveLength 1
     load "resolve" (env (valid @ [ "LINKFIRE_PAUSE_MS", "-1" ])) |> errorsOf |> should haveLength 1
-    load "discover" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> expectOk |> _.LinkfirePauseMs |> should equal 2500
+    load "discover" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> expectOk |> _.LinkfirePauseMs |> should equal 60000
 
 [<Fact>]
 let ``an unknown command is an error`` () =

@@ -44,7 +44,7 @@ let private spotifyLinks (number: int) : ProviderLinks =
 let private resolverOf (answers: IDictionary<string, Result<ProviderLinks, ResolveError>>) : LinkfireResolver * ResizeArray<string> =
     let calls = ResizeArray<string>()
     let resolver : LinkfireResolver =
-        { Resolve = fun url ->
+        { Resolve = fun _ url ->
             calls.Add url
             Task.FromResult(answers.[url]) }
     resolver, calls
@@ -95,11 +95,11 @@ let ``a block on the second record pushes the first and stops`` () =
 [<Fact>]
 let ``a block on the first record stops with nothing written`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "unused")
-    let resolver, _ = resolverOf (dict [ urlOf 241, Error Timeout ])
+    let resolver, _ = resolverOf (dict [ urlOf 241, Error (Timeout "goto failed") ])
 
     let outcome, _ = run store resolver
 
-    outcome |> should equal (StoppedFirst Timeout)
+    outcome |> should equal (StoppedFirst (Timeout "goto failed"))
     store.Writes () |> should be Empty
 
 /// Record 241 resolves, record 242 fails with the given error: the run stops, keeps 241, and never reaches 243.
@@ -128,7 +128,7 @@ let ``a block stops the run and keeps the earlier successes`` () =
 
 [<Fact>]
 let ``a timeout stops the run and keeps the earlier successes`` () =
-    stopsAfterFirstSuccess Timeout
+    stopsAfterFirstSuccess (Timeout "goto failed")
 
 [<Fact>]
 let ``a browser that cannot start is an infrastructure failure with nothing written`` () =
@@ -182,3 +182,50 @@ let ``direct records are never resolved`` () =
 
     run store resolver |> fst |> should equal (Pushed "commit-4")
     calls |> List.ofSeq |> should equal [ urlOf 241 ]
+
+[<Fact>]
+let ``record.ok carries the url and the elapsed time`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "commit-6")
+    let resolver, _ = resolverOf (dict [ urlOf 241, Ok (spotifyLinks 241) ])
+
+    let _, events = run store resolver
+
+    let ok = events () |> List.find (fun e -> e.Event = "record.ok")
+    ok.Fields |> List.contains ("url", S (urlOf 241)) |> should equal true
+    ok.Fields |> List.contains ("elapsed_ms", I 0) |> should equal true
+
+[<Fact>]
+let ``record.fail carries the url, the detail and no status for a timeout`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "unused")
+    let detail = "wait for selector failed (Microsoft.Playwright.PlaywrightException): Timeout 30000ms exceeded."
+    let resolver, _ = resolverOf (dict [ urlOf 241, Error (Timeout detail) ])
+
+    let _, events = run store resolver
+
+    let fail = events () |> List.find (fun e -> e.Event = "record.fail")
+    fail.Fields |> List.contains ("url", S (urlOf 241)) |> should equal true
+    fail.Fields |> List.contains ("detail", S detail) |> should equal true
+    fail.Fields |> List.contains ("status", Null) |> should equal true
+
+[<Fact>]
+let ``record.retain carries the url`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None (Some "https://open.spotify.com/album/old") ])) (okWrite "commit-7")
+    let resolver, _ = resolverOf (dict [ urlOf 241, Ok { ProviderLinks.SpotifyUrl = None; ProviderLinks.AppleMusicUrl = None; ProviderLinks.AmazonMusicUrl = None; ProviderLinks.DeezerUrl = None } ])
+
+    let _, events = run store resolver
+
+    let retain = events () |> List.find (fun e -> e.Event = "record.retain")
+    retain.Fields |> List.contains ("url", S (urlOf 241)) |> should equal true
+
+[<Fact>]
+let ``resolve.progress counts each resolved record against the queue`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "commit-8")
+    let resolver, _ = resolverOf (dict [ urlOf 241, Ok (spotifyLinks 241); urlOf 242, Ok (spotifyLinks 242) ])
+
+    let _, events = run store resolver
+
+    events ()
+    |> List.filter (fun e -> e.Event = "resolve.progress")
+    |> List.map _.Fields
+    |> should equal [ [ "done", I 1; "total", I 2 ]; [ "done", I 2; "total", I 2 ] ]
+

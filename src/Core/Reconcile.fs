@@ -12,7 +12,7 @@ type MergeCase =
     | MetadataUpdated
     | Unchanged
 
-type Reconciliation = { Records: Record list; Cases: Map<MergeCase, int> }
+type Reconciliation = { Records: Record list; Cases: Map<MergeCase, int>; Decisions: (int * MergeCase) list }
 
 let allCases =
     [ Inserted; Deleted; ResetForReresolution; SwitchedToDirect; SwitchedToLinkfire; DirectUpdated; MetadataUpdated; Unchanged ]
@@ -86,9 +86,10 @@ let reconcile (existing: Record list) (candidates: CandidateRecord list) : Recon
         |> Set.ofSeq
     let decisions =
         numbers
-        |> Seq.map (fun n -> reconcileOne (Map.tryFind n existingByNumber) (Map.tryFind n candidatesByNumber))
+        |> Seq.map (fun n -> n, reconcileOne (Map.tryFind n existingByNumber) (Map.tryFind n candidatesByNumber))
         |> List.ofSeq
-    let records = decisions |> List.choose snd |> List.sortBy _.Number
-    let counts = decisions |> List.countBy fst |> Map.ofList
+    let records = decisions |> List.choose (fun (_, (_, record)) -> record) |> List.sortBy _.Number
+    let counts = decisions |> List.countBy (fun (_, (case, _)) -> case) |> Map.ofList
     let cases = allCases |> List.map (fun c -> c, defaultArg (Map.tryFind c counts) 0) |> Map.ofList
-    { Records = records; Cases = cases }
+    let perNumber = decisions |> List.map (fun (n, (case, _)) -> n, case)
+    { Records = records; Cases = cases; Decisions = perNumber }

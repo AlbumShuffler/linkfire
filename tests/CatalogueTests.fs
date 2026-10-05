@@ -123,3 +123,18 @@ let ``crawl fails when the same number appears on two pages`` () =
             | _ -> Ok emptyPage)
 
     (crawl fetch).Result |> Result.isError |> should equal true
+
+[<Fact>]
+let ``crawlObserved reports every attempted page in order, including the stop page`` () =
+    let fetch (index: int) =
+        Task.FromResult(
+            match index with
+            | 0 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | _ -> Ok emptyPage)
+    let reports = ResizeArray<PageReport>()
+
+    (crawlObserved reports.Add fetch).Result |> expectOk |> ignore
+
+    reports |> List.ofSeq |> List.map (fun r -> r.Page, r.Entries, r.Errors) |> should equal [ 0, 1, 0; 1, 0, 0 ]
+    reports.[0].Url |> should equal "https://www.tkkg.de/produkte/hoerspiele?page=0"
+

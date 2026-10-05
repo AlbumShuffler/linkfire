@@ -25,14 +25,14 @@ type CatalogueFetch = int -> Task<Result<string, string>>
 
 type ResolveError =
     | Blocked of status: int
-    | Timeout
+    | Timeout of detail: string       // exception type and message, with the stage that failed
     | ServerError of status: int
     | ClientError of status: int
     | Extraction of string
     | BrowserUnavailable of string
 
 type LinkfireResolver = {
-    Resolve : string -> Task<Result<ProviderLinks, ResolveError>>
+    Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL
 }
 
 type Level = Debug | Info | Warning
@@ -41,5 +41,5 @@ type Logger = { Emit : Level -> string -> (string * LogValue) list -> unit }
 
 type Clock = { UtcNow : unit -> DateTimeOffset }
 
-type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Log : Logger }
+type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Clock : Clock; Log : Logger }
 type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; Clock : Clock; Log : Logger }

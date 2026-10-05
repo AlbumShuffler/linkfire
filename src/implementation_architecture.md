@@ -148,14 +148,14 @@ type CatalogueFetch = int -> Task<Result<string, string>>
 
 type ResolveError =
     | Blocked of status: int         // 401, 403, 429
-    | Timeout
+    | Timeout of detail: string      // stage, exception type and message (ADR-37)
     | ServerError of status: int     // 5xx
     | ClientError of status: int     // other 4xx
     | Extraction of string           // page loaded but no services / no usable links
     | BrowserUnavailable of string   // Playwright could not launch; infrastructure, not a record problem
 
 type LinkfireResolver = {
-    Resolve : string -> Task<Result<ProviderLinks, ResolveError>>   // linkfire URL -> provider links
+    Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL -> provider links
 }
 
 type Level = Debug | Info | Warning
@@ -164,13 +164,13 @@ type Logger = { Emit : Level -> string -> (string * LogValue) list -> unit }   /
 
 type Clock = { UtcNow : unit -> DateTimeOffset }
 
-type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Log : Logger }
+type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Clock : Clock; Log : Logger }
 type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; Clock : Clock; Log : Logger }
 ```
 
 Notes:
 - `Warning`, not `Error`: `Error` shadows the `Result.Error` case in any file that opens `Ports`. `[Proposed]`
-- Discover has no `Clock`: it never writes timestamps (new records get `LastChecked = None`). `[Proposed]`
+- Discover's `Clock` is used only for `elapsed_ms` in `catalogue.page`. Discover never writes timestamps (new records get `LastChecked = None`). `[Proposed]` (ADR-38)
 
 Where implementations live and how tests substitute them:
 
@@ -197,7 +197,7 @@ No configuration files. All runtime settings come from environment variables, pa
 | `GITHUB_PATH` | no | `data/records.json` | both | |
 | `GITHUB_REF` | no | `main` | both | branch for read and write |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug` |
-| `LINKFIRE_PAUSE_MS` | no | `2500` | resolve | pause before each Linkfire navigation except the first (carried over from the port) |
+| `LINKFIRE_PAUSE_MS` | no | `60000` | resolve | pause before each Linkfire navigation except the first (carried over from the port) |
 
 Config errors are collected and returned as `Error [...]`; `Program` maps them to exit 1 before any effect runs.
 
@@ -249,7 +249,7 @@ Program.main argv
   3. clock    = { UtcNow = fun () -> DateTimeOffset.UtcNow }
   4. logger   = ConsoleLogger.create config.LogLevel
   5. store    = GitHubStore.create config.GitHub   (HttpClient with Bearer token, 30 s timeout)
-  6. discover → Pipelines.Discover.run { FetchPage = TkkgHttp.fetchPage; Store = store; Log = logger }
+  6. discover → Pipelines.Discover.run { FetchPage = TkkgHttp.fetchPage; Store = store; Clock = clock; Log = logger }
      resolve  → let resolver = LinkfireBrowser.create config  (lazy browser)
                 try Pipelines.Resolve.run { Store = store; Resolver = resolver; Clock = clock; Log = logger }
                 finally resolver.DisposeAsync()
@@ -363,23 +363,35 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 - One JSON object per line on stdout. Fields: `ts` (UTC, `yyyy-MM-ddTHH:mm:ssZ`), `level`, `event`, then the event's fields. Level filter from `LOG_LEVEL`.
 - Event names:
 
-| Event | Command | Fields |
-|-------|---------|--------|
-| `run.start` | both | `command` |
-| `discover.crawl.ok` / `discover.crawl.fail` | discover | `entries` / `errors` (count) |
-| `discover.validate.fail` | discover | `errors` (list of strings) |
-| `discovery.diff` | discover | one int per `MergeCase` |
-| `resolve.queue` | resolve | `count` |
-| `record.ok` | resolve | `number`, `fields` (resolved field names) |
-| `record.retain` | resolve | `number`, `kept` (field names) |
-| `record.fail` | resolve | `number`, `kind`, `status` (int or null) |
-| `run.stop` | resolve | `reason` |
-| `push.ok` | both | `commit`, `message` |
-| `push.skip` | both | `reason` |
-| `push.conflict` | both | — |
-| `run.end` | both | `outcome`, `exit` |
-| `run.fatal` | both | `exception` (type name), `message` |
+| Event | Level | Command | Fields |
+|-------|-------|---------|--------|
+| `run.start` | info | both | `command` |
+| `config.error` | warning | both | `errors` (list of strings) |
+| `catalogue.page` | debug | discover | `page` (index), `url`, `entries` (count), `errors` (count), `elapsed_ms` |
+| `discover.crawl.ok` | info | discover | `entries` (count) |
+| `discover.crawl.fail` | warning | discover | `errors` (count), `messages` (error strings joined with "; ") |
+| `discover.entry` | debug | discover | `number`, `title` |
+| `discover.validate.fail` | warning | discover | `errors` (list of strings) |
+| `discover.reconcile` | debug | discover | `number`, `case` (one per number, `MergeCase` name in snake_case) |
+| `discovery.diff` | info | discover | one int per `MergeCase` |
+| `discover.delete` | info | discover | `numbers` (comma-joined deleted Numbers); emitted only when something was deleted |
+| `resolve.queue` | info | resolve | `count` |
+| `resolve.navigate` | debug | resolve | `number`, `url`, `elapsed_ms`, `status` (int or null) |
+| `resolve.progress` | info | resolve | `done`, `total` (after each resolved record) |
+| `record.ok` | info | resolve | `number`, `url`, `fields` (resolved field names), `elapsed_ms` |
+| `record.retain` | info | resolve | `number`, `url`, `kept` (field names) |
+| `record.fail` | warning | resolve | `number`, `url`, `kind`, `status` (int or null), `detail` (string or null), `elapsed_ms` |
+| `run.stop` | warning | resolve | `reason` |
+| `github.request` | debug | both | `method`, `path` (no query string), `status` (int or null), `elapsed_ms` |
+| `push.ok` | info | both | `commit`, `message` |
+| `push.skip` | info | both | `reason` |
+| `push.conflict` | warning | both | — |
+| `run.end` | info | both | `outcome`, `exit`, and `reason` for `infra_failure` |
+| `run.fatal` | warning | both | `exception` (type name), `message` |
 
+- Debug events are emitted only when `LOG_LEVEL=debug`. The level filter drops any event below `LOG_LEVEL`.
+- `elapsed_ms` on `record.*` is measured from the start of the record's resolve call, so it includes the `LINKFIRE_PAUSE_MS` wait that precedes a navigation. `resolve.navigate` measures the navigation alone.
+- `detail` on `record.fail` is set for `Timeout`, `Extraction` and `BrowserUnavailable`, and null for HTTP status errors (the status field carries the code).
 - Never logged: the token, any `Authorization` header, GitHub or HTTP response bodies, raw HTML. Error text carries status codes and short messages only. `[Proposed]`
 - Only `Adapters.ConsoleLogger` writes to stdout.
 
@@ -397,7 +409,7 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 
 Classification in adapters:
 - GitHub: 404 → `NotFound`; 401/403 → `Unauthorized`; 409 on PUT → `ShaConflict`; `Malformed` for bad base64, bad JSON, or invariant failures; other failures → `Network` with status code only.
-- Linkfire: status 401/403/429 → `Blocked`; 5xx → `ServerError`; other 4xx → `ClientError`; navigation or wait timeout → `Timeout`; no items → `Extraction`; Playwright launch failure → `BrowserUnavailable`.
+- Linkfire: status 401/403/429 → `Blocked`; 5xx → `ServerError`; other 4xx → `ClientError`; any failure during goto, wait for selector or content read (timeouts and other Playwright errors alike) → `Timeout` with `detail`; no items → `Extraction`; Playwright launch failure → `BrowserUnavailable`.
 
 ---
 
@@ -450,7 +462,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-20 | Config from env vars only, pure `Config.load`; token in `Secret` type | Proposed | §5.1 |
 | ADR-21 | JSON-lines logging to stdout; event list in §10; no secrets, no bodies | Proposed | |
 | ADR-22 | No in-process HTTP retry; the ported 5×5 s retry is removed | Accepted | user confirmed; retries may return in a later version |
-| ADR-23 | Browser: one per Resolve run, launched lazily, disposed on every path; `BrowserUnavailable` → exit 1; pacing `LINKFIRE_PAUSE_MS` = 2500 in adapter | Proposed | |
+| ADR-23 | Browser: one per Resolve run, launched lazily, disposed on every path; `BrowserUnavailable` → exit 1; pacing `LINKFIRE_PAUSE_MS` default 60000 ms (user decision; configurable) | Accepted | |
 | ADR-24 | Commit messages: discover per spec §3.4; resolve `resolution: N resolved, M retained` | Proposed | |
 | ADR-25 | JSON file: top-level array; snake_case keys; all keys always written; `null` explicit; 2-space indent; LF; trailing newline; `last_checked` as `yyyy-MM-ddTHH:mm:ssZ` | Proposed | spec §3.4 |
 | ADR-26 | Timeouts: HTTP 30 s; Playwright navigation and item wait 30 s | Proposed | |
@@ -464,6 +476,8 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-34 | Accepted risk: catalogue fail-fast. A blank description, missing episode number, duplicate number or an empty page with errors fails the whole crawl with no write. No leniency | Accepted | user decision |
 | ADR-35 | Accepted risk: non-timeout Playwright failures during navigation map to `Timeout` (current behaviour kept) | Accepted | user decision |
 | ADR-36 | Real-browser smoke test of `LinkfireBrowser` is postponed; not attempted | Accepted | user decision |
+| ADR-37 | Browser failures keep the category `Timeout`, and `Timeout` carries a `detail` string (stage, exception type, message). `LinkfireResolver.Resolve` takes the episode number as well as the URL so the adapter can log `resolve.navigate` with it. Logs only; no change to outcomes or exit codes | Proposed | refines ADR-35; logging brief |
+| ADR-38 | `DiscoverPorts` gains a `Clock`, used only for `elapsed_ms` in `catalogue.page`. `Reconciliation` carries per-number decisions for the debug `discover.reconcile` event. Reconciliation results unchanged | Proposed | refines §4 note; logging brief |
 
 ---
 

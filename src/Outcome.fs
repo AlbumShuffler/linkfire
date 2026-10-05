@@ -36,7 +36,7 @@ let storeErrorText (error: StoreError) : string =
 let resolveErrorKind (error: ResolveError) : string =
     match error with
     | Blocked _ -> "blocked"
-    | Timeout -> "timeout"
+    | Timeout _ -> "timeout"
     | ServerError _ -> "server_error"
     | ClientError _ -> "client_error"
     | Extraction _ -> "extraction"
@@ -45,13 +45,19 @@ let resolveErrorKind (error: ResolveError) : string =
 let resolveErrorStatus (error: ResolveError) : int option =
     match error with
     | Blocked status | ServerError status | ClientError status -> Some status
-    | Timeout | Extraction _ | BrowserUnavailable _ -> None
+    | Timeout _ | Extraction _ | BrowserUnavailable _ -> None
 
 let resolveErrorText (error: ResolveError) : string =
     match error with
     | Blocked status -> $"blocked by Linkfire (HTTP %i{status})"
-    | Timeout -> "Linkfire did not respond or render in time"
+    | Timeout _ -> "Linkfire did not respond or render in time"
     | ServerError status -> $"Linkfire server error (HTTP %i{status})"
     | ClientError status -> $"Linkfire client error (HTTP %i{status})"
     | Extraction detail -> $"Linkfire page could not be extracted: %s{detail}"
     | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"
+
+/// Cause text for logs. Only failures that carry a cause have one; HTTP status errors are described by their status.
+let resolveErrorDetail (error: ResolveError) : string option =
+    match error with
+    | Timeout detail | Extraction detail | BrowserUnavailable detail -> Some detail
+    | Blocked _ | ServerError _ | ClientError _ -> None

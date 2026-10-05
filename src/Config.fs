@@ -46,6 +46,8 @@ let private parseLogLevel (text: string) : Result<Level, string> =
     | "debug" -> Ok Debug
     | _ -> Error "LOG_LEVEL must be 'info' or 'debug'"
 
+let private defaultLinkfirePauseMs = 60000
+
 let private parsePauseMs (text: string) : Result<int, string> =
     match Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
     | true, value when value >= 0 -> Ok value
@@ -68,8 +70,8 @@ let load (command: string) (lookup: string -> string option) : Result<AppConfig,
     let gitRef = Ok (withDefault "GITHUB_REF" "main")
     let level = parseLogLevel (withDefault "LOG_LEVEL" "info")
     let pause =
-        if command = "resolve" then parsePauseMs (withDefault "LINKFIRE_PAUSE_MS" "2500")
-        else Ok 2500
+        if command = "resolve" then parsePauseMs (withDefault "LINKFIRE_PAUSE_MS" (string defaultLinkfirePauseMs))
+        else Ok defaultLinkfirePauseMs
     let commandCheck = if command = "discover" || command = "resolve" then Ok () else Error $"unknown command '%s{command}'"
 
     match token, repo, path, gitRef, level, pause, commandCheck with

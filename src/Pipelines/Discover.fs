@@ -27,15 +27,29 @@ let private commitMessage (cases: Map<MergeCase, int>) : string =
         + count DirectUpdated + count MetadataUpdated
     $"discovery: %i{added} added, %i{updated} updated, %i{removed} removed"
 
+let private millisecondsBetween (start: DateTimeOffset) (finish: DateTimeOffset) : int =
+    int (finish - start).TotalMilliseconds
+
 let run (ports: DiscoverPorts) : Task<RunOutcome> =
     task {
         let log = ports.Log.Emit
-        match! Catalogue.TkkgCatalogue.crawl ports.FetchPage with
+        let pageStarted = ref (ports.Clock.UtcNow())
+        let fetchTimed (index: int) =
+            pageStarted.Value <- ports.Clock.UtcNow()
+            ports.FetchPage index
+        let observePage (page: Catalogue.TkkgCatalogue.PageReport) =
+            let elapsed = millisecondsBetween pageStarted.Value (ports.Clock.UtcNow())
+            log Debug "catalogue.page"
+                [ "page", I page.Page; "url", S page.Url; "entries", I page.Entries
+                  "errors", I page.Errors; "elapsed_ms", I elapsed ]
+        match! Catalogue.TkkgCatalogue.crawlObserved observePage fetchTimed with
         | Error errors ->
-            log Warning "discover.crawl.fail" [ "errors", I errors.Length ]
+            log Warning "discover.crawl.fail" [ "errors", I errors.Length; "messages", S (String.Join("; ", errors)) ]
             return InfraFailure (String.Join("; ", errors))
         | Ok entries ->
             log Info "discover.crawl.ok" [ "entries", I entries.Length ]
+            for entry in entries do
+                log Debug "discover.entry" [ "number", I entry.Number; "title", S entry.Title ]
             match Core.Validation.candidates entries with
             | Error errors ->
                 log Warning "discover.validate.fail" [ "errors", S (String.Join("; ", errors)) ]
@@ -45,7 +59,12 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                 | Error error -> return InfraFailure (storeErrorText error)
                 | Ok snapshot ->
                     let reconciliation = Core.Reconcile.reconcile snapshot.Records candidates
+                    for (number, mergeCase) in reconciliation.Decisions do
+                        log Debug "discover.reconcile" [ "number", I number; "case", S (caseField mergeCase) ]
                     log Info "discovery.diff" [ for c in allCases -> caseField c, I (Map.find c reconciliation.Cases) ]
+                    let deleted = reconciliation.Decisions |> List.filter (fun (_, c) -> c = Deleted) |> List.map fst
+                    if not deleted.IsEmpty then
+                        log Info "discover.delete" [ "numbers", S (String.Join(",", deleted)) ]
                     let changed = reconciliation.Cases |> Map.exists (fun c n -> c <> Unchanged && n > 0)
                     if not changed then
                         log Info "push.skip" [ "reason", S "no changes" ]

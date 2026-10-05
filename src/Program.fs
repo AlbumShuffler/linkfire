@@ -19,7 +19,7 @@ let private lookupEnv (name: string) : string option =
 let private runDiscover (store: GitHubStore) (logger: Logger) : Task<Result<RunOutcome, exn>> =
     task {
         use http = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
-        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; Log = logger }
+        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; Clock = clock; Log = logger }
         try
             let! outcome = Pipelines.Discover.run ports
             return Ok outcome
@@ -28,7 +28,7 @@ let private runDiscover (store: GitHubStore) (logger: Logger) : Task<Result<RunO
 
 let private runResolve (store: GitHubStore) (pauseMs: int) (logger: Logger) : Task<Result<RunOutcome, exn>> =
     task {
-        let session = Adapters.LinkfireBrowser.create pauseMs
+        let session = Adapters.LinkfireBrowser.create pauseMs logger
         let! result =
             task {
                 try
@@ -52,7 +52,7 @@ let private run (command: string) : Task<int> =
             let logger = Adapters.ConsoleLogger.create config.LogLevel
             logger.Emit Info "run.start" [ "command", S command ]
             use handler = new SocketsHttpHandler()
-            let store = Adapters.GitHubStore.create config.GitHub (handler :> HttpMessageHandler)
+            let store = Adapters.GitHubStore.create config.GitHub (handler :> HttpMessageHandler) logger
             let! result =
                 if command = "discover" then runDiscover store logger
                 else runResolve store config.LinkfirePauseMs logger

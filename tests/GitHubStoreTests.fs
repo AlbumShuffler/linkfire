@@ -50,7 +50,9 @@ let private contentsBody (text: string) (sha: string) : string =
     let wrapped = base64 + "\n"
     JsonSerializer.Serialize(dict [ "type", "file"; "encoding", "base64"; "sha", sha; "content", wrapped ])
 
-let private storeFor (handler: HttpMessageHandler) : GitHubStore = Adapters.GitHubStore.create config handler
+let private silent : Logger = { Emit = fun _ _ _ -> () }
+
+let private storeFor (handler: HttpMessageHandler) : GitHubStore = Adapters.GitHubStore.create config handler silent
 
 let private readResult (handler: HttpMessageHandler) : Result<Snapshot, StoreError> =
     ((storeFor handler).Read ()).Result
@@ -119,3 +121,18 @@ let ``a 409 on write is a sha conflict`` () =
 [<Fact>]
 let ``other write failures are network errors`` () =
     Expect.equal (Error (Network "HTTP 500")) (writeResult (new FakeHandler(respondWith HttpStatusCode.InternalServerError "")))
+
+[<Fact>]
+let ``each REST call is logged at debug with method, path and status but no query or token`` () =
+    let entries = ResizeArray<string * (string * LogValue) list>()
+    let logger : Logger = { Emit = fun _ event fields -> entries.Add((event, fields)) }
+    let handler = new FakeHandler(respondWith HttpStatusCode.OK (contentsBody (Core.RecordCodec.encode [ record241 ]) "blob-1"))
+    (Adapters.GitHubStore.create config handler logger).Read().Result |> ignore
+
+    let event = entries |> Seq.find (fun (name, _) -> name = "github.request") |> snd
+    event |> List.contains ("method", S "GET") |> should equal true
+    event |> List.contains ("path", S "/repos/owner/records/contents/data/records.json") |> should equal true
+    event |> List.contains ("status", I 200) |> should equal true
+    (sprintf "%A" entries).Contains "tok-123" |> should equal false
+    (sprintf "%A" entries).Contains "?ref" |> should equal false
+

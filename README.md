@@ -1,0 +1,144 @@
+# KassettenWechsler.Linkfire
+
+Keeps a JSON file in a private GitHub repository up to date with the TKKG catalogue and the streaming links behind each Linkfire page.
+
+The binary has two commands, each meant to be run by an external scheduler:
+
+| Command | Schedule | What it does |
+|---------|----------|--------------|
+| `discover` | weekly | Crawls the TKKG catalogue and reconciles the stored records with it. Adds new entries, updates changed ones, and deletes entries that have left the catalogue. |
+| `resolve` | hourly | Visits the Linkfire page of each record that has one, oldest check first, and stores the streaming links it finds. Stops when Linkfire blocks a request. |
+
+## Requirements
+
+- .NET 10 SDK to build, or a published build of the binary to run.
+- Chromium for Playwright, needed by `resolve` only (see setup).
+- A private GitHub repository and a fine-grained personal access token for it.
+
+## Setup
+
+### 1. Create the data repository
+
+1. Create a private GitHub repository, for example `yourname/linkfire-data`.
+2. Add a file `data/records.json` containing exactly `[]` and commit it to `main`.
+
+The app never creates this file. If it is missing, both commands fail with exit code 1.
+
+### 2. Create the access token
+
+1. Open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+2. Under **Repository access**, choose *Only select repositories* and select the data repository.
+3. Under **Repository permissions**, set **Contents** to *Read and write*. Leave everything else at *No access*.
+4. Set an expiry date and copy the token.
+
+Keep the token out of the repository and out of shell history. Pass it through the environment, for example from a file that only your scheduler can read.
+
+### 3. Install the Chromium browser (for `resolve`)
+
+The app does not install the browser at runtime. Install it once per machine. One documented option is:
+
+```
+dotnet tool install --global Microsoft.Playwright.CLI
+playwright install chromium
+```
+
+This follows Playwright's .NET documentation and has not been verified for this project.
+
+### 4. Build
+
+```
+dotnet build KassettenWechsler.Linkfire.slnx
+```
+
+## Configuration
+
+All configuration comes from environment variables.
+
+| Variable | Required | Default | Used by | Description |
+|----------|----------|---------|---------|-------------|
+| `GITHUB_TOKEN` | yes | — | both | Fine-grained personal access token from setup step 2. Never logged. |
+| `GITHUB_REPO` | yes | — | both | `owner/name` of the data repository. |
+| `GITHUB_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
+| `GITHUB_REF` | no | `main` | both | Branch to read from and commit to. |
+| `LOG_LEVEL` | no | `info` | both | `info` or `debug`. |
+| `LINKFIRE_PAUSE_MS` | no | `60000` | resolve | Pause in milliseconds before each Linkfire page load after the first. At the default, an hourly run resolves about 59 records at most. |
+
+Example:
+
+```
+export GITHUB_TOKEN=github_pat_...
+export GITHUB_REPO=yourname/linkfire-data
+dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- discover
+```
+
+## Running
+
+```
+dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- discover
+dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- resolve
+```
+
+Or run a published binary with the same arguments. Any other argument prints a usage line and exits with code 1.
+
+### First run
+
+Point `GITHUB_REPO` at a throwaway repository first. `discover` deletes any stored record that is no longer in the catalogue, and the git history is the only undo. Check the resulting commit before switching to the real repository.
+
+Run `discover` before `resolve`. `resolve` has nothing to do until records exist.
+
+## Output and exit codes
+
+Each run writes JSON log lines to stdout. Each line has an event name, a level and the event's fields. Secrets and raw page content are never logged. Set `LOG_LEVEL=debug` to also get the debug events (`catalogue.page`, `discover.entry`, `discover.reconcile`, `resolve.navigate`, `github.request`).
+
+| Command | Exit code | Meaning |
+|---------|-----------|---------|
+| both | 0 | Changes committed, or nothing to change. |
+| both | 1 | Failure before any change: bad configuration, invalid stored file, missing repository file, GitHub authentication or network error, base-SHA conflict, or an unexpected error. |
+| `discover` | 1 | Any failure. Discover is all-or-nothing: an invalid catalogue entry, a duplicate number or an empty catalogue aborts with no commit. |
+| `resolve` | 2 | Stopped on a failure after at least one record was resolved. The resolved records were committed. |
+| `resolve` | 3 | Stopped on the first record. Nothing was committed. |
+
+Useful events:
+
+| Event | Meaning |
+|-------|---------|
+| `run.start` / `run.end` | Start and end of a run, with the outcome and exit code. |
+| `resolve.queue` | Number of records queued for resolution. |
+| `config.error` | Configuration is invalid; the message lists the problems. |
+| `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
+| `discover.delete` | Numbers of the records `discover` removed (only when something was removed). |
+| `discover.validate.fail` | Catalogue entries rejected before any write. |
+| `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
+| `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
+| `resolve.progress` | `done` and `total` after each resolved record. |
+| `run.stop` | `resolve` stopped early, with the reason. |
+| `catalogue.page` (debug) | Each catalogue page fetched: `page`, `url`, `entries`, `errors`, `elapsed_ms`. |
+| `discover.entry` / `discover.reconcile` (debug) | Each catalogue entry, and the reconcile decision (`case`) for each `number`. |
+| `resolve.navigate` (debug) | Each Linkfire navigation: `number`, `url`, `status`, `elapsed_ms`. |
+| `github.request` (debug) | Each GitHub REST call: `method`, `path` (no query string), `status`, `elapsed_ms`. |
+| `push.ok` / `push.skip` / `push.conflict` | Commit made, skipped because nothing changed, or rejected because the file changed underneath. |
+| `run.fatal` | Unexpected error; the exception type and message are logged. |
+
+The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links) and `browser_unavailable`.
+
+## Behaviour to know about
+
+- Each run commits at most once, so a run either records its changes or nothing.
+- Stored records must contain every key. A hand-edited file with a missing key is rejected.
+- Only Spotify, Apple Music, Amazon Music and Deezer links are stored. Other hosts are ignored.
+- Discover has no retries. A transient catalogue error fails that week's run; the next week's run retries.
+- Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest-checked records.
+- If the Chromium process crashes in the middle of a `resolve` run, the whole process exits and nothing from that run is committed. This is accepted for the first version.
+- The browser path has not yet been run against live Linkfire pages. Check the first `resolve` run's logs before relying on it.
+
+## Scheduling
+
+The app runs once per invocation and does not schedule itself. Use systemd timers, cron or similar: a weekly job for `discover` and an hourly job for `resolve`.
+
+## Development
+
+```
+dotnet test tests/KassettenWechsler.Linkfire.Tests.fsproj
+```
+
+Design documents: `src/new_spec.md` (functional specification), `src/implementation_architecture.md` (architecture and decision log).

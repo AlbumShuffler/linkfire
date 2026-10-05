@@ -34,7 +34,7 @@ let private ok (commit: string) : WriteRequest -> Result<string, StoreError> = f
 
 let private run (fetch: CatalogueFetch) (store: Captured) : RunOutcome * (unit -> LogEntry list) =
     let logger, events = collectingLogger ()
-    let outcome = Pipelines.Discover.run { FetchPage = fetch; Store = store.Store; Log = logger }
+    let outcome = Pipelines.Discover.run { FetchPage = fetch; Store = store.Store; Clock = fixedClock; Log = logger }
     outcome.Result, events
 
 [<Fact>]
@@ -130,3 +130,38 @@ let ``the diff is logged with one count per merge case`` () =
     let diff = events () |> List.find (fun e -> e.Event = "discovery.diff")
     diff.Fields |> List.length |> should equal 8
     diff.Fields |> List.contains ("inserted", I 1) |> should equal true
+
+[<Fact>]
+let ``a crawl failure names the failing page in discover.crawl.fail`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "unused")
+
+    let _, events = run failingFetch store
+
+    let fail = events () |> List.find (fun e -> e.Event = "discover.crawl.fail")
+    fail.Fields |> List.contains ("errors", I 1) |> should equal true
+    fail.Fields |> List.contains ("messages", S "page 0: network down") |> should equal true
+
+[<Fact>]
+let ``discover.delete names the deleted numbers`` () =
+    let gone100 = stored 100 "Weg" None None
+    let store = fakeStore (Ok (snapshot [ gone100; existing241 ])) (ok "commit-5")
+
+    let _, events = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
+
+    let deleted = events () |> List.find (fun e -> e.Event = "discover.delete")
+    deleted.Lvl |> should equal Info
+    deleted.Fields |> should equal [ "numbers", S "100" ]
+    events () |> loggedEvents |> should contain "discovery.diff"
+
+[<Fact>]
+let ``per-page and per-number debug events are emitted`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-6")
+
+    let _, events = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
+
+    let debugEvents = events () |> List.filter (fun e -> e.Lvl = Debug)
+    debugEvents |> List.filter (fun e -> e.Event = "catalogue.page") |> List.length |> should equal 2
+    debugEvents |> List.filter (fun e -> e.Event = "discover.entry") |> List.map _.Fields |> should equal [ [ "number", I 241; "title", S "Titel 241" ] ]
+    debugEvents |> List.filter (fun e -> e.Event = "discover.reconcile") |> List.map _.Fields |> should equal [ [ "number", I 241; "case", S "inserted" ] ]
+    events () |> List.filter (fun e -> e.Event = "discover.delete") |> should be Empty
+

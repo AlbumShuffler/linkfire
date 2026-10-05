@@ -7,25 +7,40 @@ open Ports
 open Outcome
 open Core.Resolution
 
+let private millisecondsBetween (start: DateTimeOffset) (finish: DateTimeOffset) : int =
+    int (finish - start).TotalMilliseconds
+
+/// elapsed_ms covers the whole record, including the LINKFIRE_PAUSE_MS wait that the browser adapter applies first.
 let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : Task<(Record * ResolveKind) list * ResolveError option> =
     let log = ports.Log.Emit
+    let total = queue.Length
     let rec step (remaining: (Record * string) list) (acc: (Record * ResolveKind) list) =
         task {
             match remaining with
             | [] -> return List.rev acc, None
             | (record, url) :: rest ->
-                match! ports.Resolver.Resolve url with
+                let started = ports.Clock.UtcNow()
+                let! result = ports.Resolver.Resolve record.Number url
+                let finished = ports.Clock.UtcNow()
+                let elapsed = millisecondsBetween started finished
+                match result with
                 | Ok links ->
-                    let updated, kind = applyResolved (ports.Clock.UtcNow()) record links
+                    let updated, kind = applyResolved finished record links
                     match kind with
                     | Resolved ->
-                        log Info "record.ok" [ "number", I record.Number; "fields", S (String.Join(",", presentFields links)) ]
+                        log Info "record.ok"
+                            [ "number", I record.Number; "url", S url; "fields", S (String.Join(",", presentFields links))
+                              "elapsed_ms", I elapsed ]
                     | Retained kept ->
-                        log Info "record.retain" [ "number", I record.Number; "kept", S (String.Join(",", kept)) ]
+                        log Info "record.retain" [ "number", I record.Number; "url", S url; "kept", S (String.Join(",", kept)) ]
+                    log Info "resolve.progress" [ "done", I (acc.Length + 1); "total", I total ]
                     return! step rest ((updated, kind) :: acc)
                 | Error error ->
                     let status = match resolveErrorStatus error with Some s -> I s | None -> Null
-                    log Warning "record.fail" [ "number", I record.Number; "kind", S (resolveErrorKind error); "status", status ]
+                    let detail = match resolveErrorDetail error with Some d -> S d | None -> Null
+                    log Warning "record.fail"
+                        [ "number", I record.Number; "url", S url; "kind", S (resolveErrorKind error); "status", status
+                          "detail", detail; "elapsed_ms", I elapsed ]
                     log Warning "run.stop" [ "reason", S (resolveErrorKind error) ]
                     return List.rev acc, Some error
         }

@@ -145,3 +145,13 @@ let ``reconcile sorts by number, drops deletions and counts every case`` () =
     result.Cases.[DirectUpdated] |> should equal 1
     result.Cases.[Unchanged] |> should equal 0
     result.Cases.[MetadataUpdated] |> should equal 0
+
+[<Fact>]
+let ``reconcile reports one decision per number, in number order`` () =
+    let existing = [ storedDirect 3 "Weg" None; storedDirect 1 "Titel" None ]
+    let candidates = [ direct 2 "Neu" (Some spotifyS1); direct 1 "Titel" (Some spotifyS2) ]
+
+    let result = reconcile existing candidates
+
+    result.Decisions |> should equal [ 1, DirectUpdated; 2, Inserted; 3, Deleted ]
+

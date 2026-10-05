@@ -65,20 +65,42 @@ let private commitSha (body: string) : Result<string, StoreError> =
         | _ -> Error (Malformed "response has no commit")
     with :? JsonException -> Error (Malformed "response is not valid JSON")
 
-let private read (client: HttpClient) (config: GitHubConfig) : Task<Result<Snapshot, StoreError>> =
+/// Sends one REST call and logs it at debug: method, path (no query string), status (null on transport failure).
+/// The Authorization header and response bodies are never logged.
+let private send (client: HttpClient) (log: Logger) (request: HttpRequestMessage) : Task<Result<HttpResponseMessage, exn>> =
+    task {
+        let stopwatch = System.Diagnostics.Stopwatch.StartNew()
+        let logged (status: int option) =
+            let statusField = match status with Some code -> I code | None -> Null
+            log.Emit Debug "github.request"
+                [ "method", S request.Method.Method; "path", S request.RequestUri.AbsolutePath
+                  "status", statusField; "elapsed_ms", I (int stopwatch.ElapsedMilliseconds) ]
+        try
+            let! response = client.SendAsync request
+            logged (Some (int response.StatusCode))
+            return Ok response
+        with ex ->
+            logged None
+            return Error ex
+    }
+
+let private read (client: HttpClient) (log: Logger) (config: GitHubConfig) : Task<Result<Snapshot, StoreError>> =
     task {
         try
             use request = new HttpRequestMessage(HttpMethod.Get, $"%s{contentsUrl config}?ref=%s{Uri.EscapeDataString config.Ref}")
-            use! response = client.SendAsync request
-            if not response.IsSuccessStatusCode then
-                return Error (readStatusError response.StatusCode)
-            else
-                let! body = response.Content.ReadAsStringAsync()
-                return parseContents body
+            match! send client log request with
+            | Error ex -> return Error (Network (ex.GetType().Name))
+            | Ok sent ->
+                use response = sent
+                if not response.IsSuccessStatusCode then
+                    return Error (readStatusError response.StatusCode)
+                else
+                    let! body = response.Content.ReadAsStringAsync()
+                    return parseContents body
         with ex -> return Error (Network (ex.GetType().Name))
     }
 
-let private write (client: HttpClient) (config: GitHubConfig) (request: WriteRequest) : Task<Result<string, StoreError>> =
+let private write (client: HttpClient) (log: Logger) (config: GitHubConfig) (request: WriteRequest) : Task<Result<string, StoreError>> =
     task {
         try
             let content = Convert.ToBase64String(Encoding.UTF8.GetBytes(Core.RecordCodec.encode request.Records))
@@ -90,12 +112,15 @@ let private write (client: HttpClient) (config: GitHubConfig) (request: WriteReq
                        branch = config.Ref |})
             use httpRequest = new HttpRequestMessage(HttpMethod.Put, contentsUrl config)
             httpRequest.Content <- new StringContent(payload, Encoding.UTF8, "application/json")
-            use! response = client.SendAsync httpRequest
-            if not response.IsSuccessStatusCode then
-                return Error (writeStatusError response.StatusCode)
-            else
-                let! body = response.Content.ReadAsStringAsync()
-                return commitSha body
+            match! send client log httpRequest with
+            | Error ex -> return Error (Network (ex.GetType().Name))
+            | Ok sent ->
+                use response = sent
+                if not response.IsSuccessStatusCode then
+                    return Error (writeStatusError response.StatusCode)
+                else
+                    let! body = response.Content.ReadAsStringAsync()
+                    return commitSha body
         with ex -> return Error (Network (ex.GetType().Name))
     }
 
@@ -110,7 +135,7 @@ let private createClient (config: GitHubConfig) (handler: HttpMessageHandler) : 
     client
 
 /// The handler is owned by the caller, who disposes it on every exit path. Tests pass a fake handler.
-let create (config: GitHubConfig) (handler: HttpMessageHandler) : GitHubStore =
+let create (config: GitHubConfig) (handler: HttpMessageHandler) (log: Logger) : GitHubStore =
     let client = createClient config handler
-    { Read = fun () -> read client config
-      Write = fun request -> write client config request }
+    { Read = fun () -> read client log config
+      Write = fun request -> write client log config request }
