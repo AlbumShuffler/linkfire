@@ -1,0 +1,57 @@
+module Outcome
+
+open Ports
+
+type RunOutcome =
+    | Pushed of commit: string
+    | CleanNoOp
+    | StoppedPushed of commit: string * reason: ResolveError
+    | StoppedFirst of reason: ResolveError
+    | InfraFailure of message: string
+
+let exitCode (outcome: RunOutcome) : int =
+    match outcome with
+    | Pushed _ | CleanNoOp -> 0
+    | InfraFailure _ -> 1
+    | StoppedPushed _ -> 2
+    | StoppedFirst _ -> 3
+
+let name (outcome: RunOutcome) : string =
+    match outcome with
+    | Pushed _ -> "pushed"
+    | CleanNoOp -> "clean_noop"
+    | StoppedPushed _ -> "stopped_pushed"
+    | StoppedFirst _ -> "stopped_first"
+    | InfraFailure _ -> "infra_failure"
+
+/// Short text for logs and exit messages: status codes and kinds only, never response bodies.
+let storeErrorText (error: StoreError) : string =
+    match error with
+    | NotFound -> "records file not found"
+    | ShaConflict -> "records file changed since it was read"
+    | Unauthorized -> "GitHub rejected the request (401/403)"
+    | Network detail -> $"GitHub request failed: %s{detail}"
+    | Malformed detail -> $"records file is malformed: %s{detail}"
+
+let resolveErrorKind (error: ResolveError) : string =
+    match error with
+    | Blocked _ -> "blocked"
+    | Timeout -> "timeout"
+    | ServerError _ -> "server_error"
+    | ClientError _ -> "client_error"
+    | Extraction _ -> "extraction"
+    | BrowserUnavailable _ -> "browser_unavailable"
+
+let resolveErrorStatus (error: ResolveError) : int option =
+    match error with
+    | Blocked status | ServerError status | ClientError status -> Some status
+    | Timeout | Extraction _ | BrowserUnavailable _ -> None
+
+let resolveErrorText (error: ResolveError) : string =
+    match error with
+    | Blocked status -> $"blocked by Linkfire (HTTP %i{status})"
+    | Timeout -> "Linkfire did not respond or render in time"
+    | ServerError status -> $"Linkfire server error (HTTP %i{status})"
+    | ClientError status -> $"Linkfire client error (HTTP %i{status})"
+    | Extraction detail -> $"Linkfire page could not be extracted: %s{detail}"
+    | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"

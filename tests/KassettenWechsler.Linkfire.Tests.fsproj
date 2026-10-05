@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Expect.fs" />
+    <Compile Include="CatalogueTests.fs" />
+    <Compile Include="TkkgPageTests.fs" />
+    <Compile Include="LinkfireExtractionTests.fs" />
+    <Compile Include="ProvidersTests.fs" />
+    <Compile Include="ValidationTests.fs" />
+    <Compile Include="RecordCodecTests.fs" />
+    <Compile Include="ReconcileTests.fs" />
+    <Compile Include="ResolutionTests.fs" />
+    <Compile Include="ConfigTests.fs" />
+    <Compile Include="OutcomeTests.fs" />
+    <Compile Include="ConsoleLoggerTests.fs" />
+    <Compile Include="GitHubStoreTests.fs" />
+    <Compile Include="TestSupport.fs" />
+    <Compile Include="DiscoverPipelineTests.fs" />
+    <Compile Include="ResolvePipelineTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="FsUnit.xUnit" Version="7.1.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\src\KassettenWechsler.Linkfire.fsproj" />
+  </ItemGroup>
+
+</Project>

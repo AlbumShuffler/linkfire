@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Model.fs" />
+    <Compile Include="Core\Providers.fs" />
+    <Compile Include="Core\Validation.fs" />
+    <Compile Include="Core\RecordCodec.fs" />
+    <Compile Include="Core\Reconcile.fs" />
+    <Compile Include="Core\Resolution.fs" />
+    <Compile Include="Catalogue\TkkgCatalogue.fs" />
+    <Compile Include="Catalogue\LinkfireExtraction.fs" />
+    <Compile Include="Ports.fs" />
+    <Compile Include="Outcome.fs" />
+    <Compile Include="Config.fs" />
+    <Compile Include="Pipelines\Discover.fs" />
+    <Compile Include="Pipelines\Resolve.fs" />
+    <Compile Include="Adapters\GitHubStore.fs" />
+    <Compile Include="Adapters\TkkgHttp.fs" />
+    <Compile Include="Adapters\LinkfireBrowser.fs" />
+    <Compile Include="Adapters\ConsoleLogger.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.62.0" />
+  </ItemGroup>
+
+</Project>

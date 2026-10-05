@@ -1,0 +1,183 @@
+# Linkfire Scraper — Specification (v2 draft)
+
+**Version:** 0.1 (draft, supersedes `spec.md` v0.3)
+**Status:** Specification (language-agnostic)
+
+## 1. Overview
+
+This supersedes the single-process design in `spec.md`. The system is now split into **two independent processes** sharing one GitHub-backed JSON "database":
+
+1. **Discovery** — a weekly crawl of a catalogue site (a different domain than Linkfire) that produces the canonical list of entries: title, description, numeric id, and either a Linkfire link or direct provider links.
+2. **Resolution** — an hourly job that reads the catalogue, and for every entry that still only has a Linkfire link, resolves it into direct provider links by visiting Linkfire.
+
+Both processes read the full record set from a private GitHub repository, operate on it, and push the updated set back as a single commit. There is no other persistence — git history is the audit trail and the rollback mechanism.
+
+## 2. Record schema
+
+```json
+{
+  "number": 241,
+  "title": "TKKG Folge 241",
+  "description": "...",
+  "linkfire_url": "https://linkfire.com/some-artist",
+  "spotify_url": "https://open.spotify.com/artist/...",
+  "apple_music_url": null,
+  "amazon_music_url": null,
+  "deezer_url": null,
+  "last_checked": "2026-08-01T10:15:30Z"
+}
+```
+
+| Field              | Type                               | Set by                | Description |
+|--------------------|-------------------------------------|------------------------|-------------|
+| `number`           | integer                             | Discovery              | **Mandatory, unique.** The catalogue's own id for this entry. Acts as the primary key for diffing across weekly runs. |
+| `title`            | string                              | Discovery               | Entry title. |
+| `description`      | string                              | Discovery               | Entry description. |
+| `linkfire_url`      | string or `null`                    | Discovery               | Present when the catalogue only gives a Linkfire aggregator link for this entry. `null` when the catalogue already gives direct provider links. |
+| `spotify_url`      | string or `null`                    | Discovery or Resolution | Direct link, if known. |
+| `apple_music_url`  | string or `null`                    | Discovery or Resolution | Direct link, if known. |
+| `amazon_music_url` | string or `null`                    | Discovery or Resolution | Direct link, if known. |
+| `deezer_url`       | string or `null`                    | Discovery or Resolution | Direct link, if known. |
+| `last_checked`     | string (RFC 3339 UTC) or `null`     | Resolution              | Timestamp of the last successful Linkfire resolution. **Only meaningful for records with a non-null `linkfire_url`.** `null` = never resolved (or not applicable); such records sort first. For a record whose links came directly from Discovery, this field carries no meaning and should be left `null`. |
+
+A record is in exactly one of two states:
+
+- **Linkfire-sourced**: `linkfire_url` is set. The provider-url fields are filled in (or refreshed) by the Resolution process. `last_checked` applies.
+- **Direct-sourced**: `linkfire_url` is `null`. The provider-url fields were filled in directly by Discovery and are never touched by Resolution. `last_checked` is not meaningful and stays `null`.
+
+A record can switch between these two states across weekly Discovery runs if the catalogue site itself changes how it presents that entry (see §3.3).
+
+### 2.1 Recognised providers
+
+A link is classified as a provider link only when its host matches exactly. Any other URL is ignored.
+
+| Field              | Hosts |
+|--------------------|-------|
+| `spotify_url`      | `open.spotify.com` |
+| `apple_music_url`  | `music.apple.com`, `geo.music.apple.com`, `geo.itunes.apple.com` |
+| `amazon_music_url` | `music.amazon.com`, `music.amazon.de` |
+| `deezer_url`       | `www.deezer.com` |
+
+Links to other services (for example Napster, or Amazon shop pages on `www.amazon.de`) are never stored.
+
+### 2.2 Validation of the stored file
+
+Before any processing, the stored file is validated. A failure aborts the run with no repository change and exit code 1.
+
+- The file parses as JSON and its top level is an array. An empty array is valid.
+- Every record contains every key listed in §2. A missing key is invalid. An explicit `null` is allowed for the nullable fields only.
+- `number`, `title` and `description` are non-null. `number` is an integer and is unique within the file.
+- Each non-null URL field is an absolute `https` URL.
+- `last_checked`, if non-null, is a UTC timestamp in the form `yyyy-MM-ddTHH:mm:ssZ`.
+
+## 3. Process 1 — Discovery (weekly)
+
+**Trigger:** runs once per week (externally scheduled; out of scope for this spec).
+
+**Source:** a catalogue site, on a different domain than Linkfire, that lists all entries with their title, description, numeric id, and either a Linkfire link or direct provider links.
+
+### 3.1 Steps
+
+1. Crawl the catalogue site in full and parse every entry into a candidate record (title, description, `number`, and either `linkfire_url` or direct provider links).
+2. Read the current record set from the GitHub repository.
+3. Diff the freshly scraped entries against the existing set, keyed by `number` (§3.3).
+4. Push the merged result back to the repository as a single commit.
+
+### 3.2 Validation
+
+Before merging, the freshly scraped candidate set is validated. Any of the following aborts the whole crawl with no repository change and exit code 1:
+
+- An entry cannot be parsed: a missing or blank title or description, a missing episode number, or an entry with neither a Linkfire link nor a provider link.
+- The same `number` appears more than once within the crawl.
+- A catalogue page contains entries but none of them can be parsed.
+- An empty candidate set (no entries at all) is never written, so the reconciliation cannot delete the whole repository file.
+
+### 3.3 Diff / merge rules (by `number`)
+
+For every `number` seen in this week's scrape, compared against the previous record set:
+
+| Case | Action |
+|------|--------|
+| **New `number`** (not previously known) | Insert the new record. `last_checked = null` if it has a `linkfire_url`; otherwise `last_checked` stays `null` (not applicable). |
+| **Existing `number`, metadata changed** (title/description differ) | Update `title`/`description` in place. Does not affect `last_checked` or resolved links on its own. |
+| **Existing `number`, still Linkfire-sourced, `linkfire_url` unchanged** | Leave resolved provider links and `last_checked` untouched — nothing for Resolution to redo. |
+| **Existing `number`, still Linkfire-sourced, `linkfire_url` changed** | Clear all resolved provider-url fields (`spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url` → `null`) and reset `last_checked = null`. The record now sorts first for the next Resolution run. |
+| **Existing `number`, switches from Linkfire-sourced to direct-sourced** (catalogue now gives direct links instead of a Linkfire link) | Adopt the new direct provider links as given. Clear `linkfire_url` to `null`. Reset `last_checked` to `null` (not applicable going forward). |
+| **Existing `number`, switches from direct-sourced to Linkfire-sourced** | Adopt the new `linkfire_url`. Clear all provider-url fields to `null` (they are stale/unrelated). Set `last_checked = null` so Resolution picks it up. |
+| **Existing `number`, direct-sourced, provider links changed** | Overwrite the provider-url fields with the freshly scraped values. |
+| **Previously-known `number` absent from this week's scrape** | **Delete the record** from the set entirely — the repository JSON always reflects exactly what the catalogue currently lists. |
+
+### 3.4 Writing results back
+
+- One commit per run, containing the full merged record set.
+- Formatted for readable diffs (2-space indent, trailing newline).
+- Base-SHA-guarded write (same optimistic-concurrency rule as §6 below): on conflict, fail loudly, never overwrite blindly.
+- Suggested commit message: `discovery: N added, M updated, K removed`.
+
+### 3.5 Open items
+
+- Exact selectors/pagination strategy for the catalogue site are not yet specified — to be filled in once the target site is confirmed in detail.
+
+## 4. Process 2 — Resolution (hourly)
+
+**Trigger:** external (e.g. a systemd timer), roughly every hour. Out of scope for this spec.
+
+### 4.1 Steps
+
+1. Read the full record set from the GitHub repository.
+2. Filter to records that are Linkfire-sourced (`linkfire_url` is non-null) — direct-sourced records are skipped entirely; they are never touched by this process.
+3. Sort the filtered records ascending by `last_checked` (`null` first, then oldest timestamp first; ties broken by `number`).
+4. Visit each record's `linkfire_url` with a headless browser (Playwright) in order, extracting the provider links via configured selectors (as in the original spec §4/§5).
+5. **Stop the entire run** as soon as a record yields a blocking error (HTTP 403/429/401, or a comparable failure) — identical philosophy to the original spec §6.
+6. Push all successfully resolved records (updated provider-url fields + a fresh `last_checked`) back to the repository.
+
+### 4.2 Failure handling, null-preservation, partial-push rule
+
+Failure categories are defined in §6. The rules are:
+
+- A block/timeout/5xx/4xx stops the whole run; no further records are processed.
+- `last_checked` is updated only for records successfully resolved in this run.
+- A field that extracts to `null` but already holds a non-null value keeps the existing value (null-preservation guard) — a record retained this way still counts as resolved and gets its `last_checked` bumped.
+- If the run stops after at least one success → push the partial results. If the very first record fails → push nothing.
+- Records are written back preserving the full set's original order; only matched records' fields change.
+
+### 4.3 Concurrency with Discovery
+
+Both processes read-modify-write the same GitHub file via base-SHA-guarded commits. Since Discovery (weekly) and Resolution (hourly) can in principle overlap, a write conflict (SHA mismatch) must fail loudly and never overwrite — the losing process simply tries again on its next scheduled run. No automatic retry/rebase is attempted by either process.
+
+## 5. Non-goals (unchanged from original spec)
+
+- Parallel/concurrent scraping within a single run.
+- Automatic in-process retry/backoff (the external scheduler handles re-running).
+- Bot-detection evasion of any kind.
+- A web UI or in-app scheduler.
+
+## 6. Failure handling
+
+Resolution failures are classified as follows. Each failure stops the run.
+
+| Category | Trigger | Action |
+|----------|---------|--------|
+| **Block** | HTTP 403, 429 or 401 | Stop the entire run. |
+| **Timeout** | Navigation or load exceeds the configured timeout. Other navigation or wait failures are also reported as this category for v1. | Stop the entire run. |
+| **Server error** | HTTP 5xx | Stop the entire run. |
+| **Client error** | Other 4xx, such as 404 | Stop the entire run; log the record and URL. |
+| **Extraction error** | A Linkfire page yields no provider links | Stop the entire run. |
+
+Infrastructure failures stop the process with exit code 1 and no repository change: invalid configuration, invalid stored file (§2.2), a missing repository file, authentication or network errors against GitHub, a base-SHA conflict on write, and a browser that cannot be started.
+
+Exit codes:
+
+| Command | Code | Meaning |
+|---------|------|---------|
+| `discover` | 0 | Pushed, or nothing changed. |
+| `discover` | 1 | Any failure (§3.2, infrastructure). |
+| `resolve` | 0 | Pushed, or nothing to resolve. |
+| `resolve` | 1 | Infrastructure failure, or a browser that fails after the run has started (the process ends; no partial push in v1). |
+| `resolve` | 2 | Stopped on a failure after at least one success; partial results pushed. |
+| `resolve` | 3 | Stopped on the first record; nothing pushed. |
+
+## 7. Open questions
+
+- Should Discovery's commit message also note which `number`s were deleted, for auditability (vs. relying on the git diff itself)?
+- Should repeated SHA conflicts between the two processes be logged or alerted on, given they're expected to be rare but possible?

@@ -1,0 +1,68 @@
+module TestSupport
+
+open System
+open System.Threading.Tasks
+open KassettenWechsler.Linkfire
+open Ports
+
+let now = DateTimeOffset(2026, 10, 5, 12, 0, 0, TimeSpan.Zero)
+
+let fixedClock : Clock = { UtcNow = fun () -> now }
+
+let emptyPage =
+    "<html><body><!-- DO NOT REMOVE THIS COMMENT: LIST START --><!-- DO NOT REMOVE THIS COMMENT: LIST END --></body></html>"
+
+let pageHtml (entries: string list) : string =
+    let body = String.concat "\n" entries
+    $"""<html><body>
+<!-- DO NOT REMOVE THIS COMMENT: LIST START -->
+{body}
+<!-- DO NOT REMOVE THIS COMMENT: LIST END -->
+</body></html>"""
+
+let linkEntry (number: int) (title: string) (url: string) : string =
+    $"""<div id="detail{number}"><h3>{title}</h3><h4>Folge {number}: Test</h4><h5>Inhalt</h5><p>Beschreibung {number}</p><a href="{url}"><span>Jetzt anhören</span></a></div>"""
+
+let pagesFetch (pages: string list) : CatalogueFetch =
+    fun index -> Task.FromResult(Ok (if index < pages.Length then List.item index pages else emptyPage))
+
+let failingFetch : CatalogueFetch =
+    fun _ -> Task.FromResult(Error "network down")
+
+type Captured = {
+    Store: GitHubStore
+    ReadCount: unit -> int
+    Writes: unit -> WriteRequest list
+}
+
+let fakeStore (read: Result<Snapshot, StoreError>) (write: WriteRequest -> Result<string, StoreError>) : Captured =
+    let reads = ref 0
+    let writes = ResizeArray<WriteRequest>()
+    let store : GitHubStore =
+        { Read = (fun () -> reads.Value <- reads.Value + 1; Task.FromResult read)
+          Write = (fun request -> writes.Add request; Task.FromResult(write request)) }
+    { Store = store
+      ReadCount = (fun () -> reads.Value)
+      Writes = (fun () -> List.ofSeq writes) }
+
+type LogEntry = {
+    Lvl: Level
+    Event: string
+    Fields: (string * LogValue) list
+}
+
+let collectingLogger () : Logger * (unit -> LogEntry list) =
+    let entries = ResizeArray<LogEntry>()
+    let logger : Logger = { Emit = fun level event fields -> entries.Add({ Lvl = level; Event = event; Fields = fields }) }
+    logger, (fun () -> List.ofSeq entries)
+
+let stored (number: int) (title: string) (linkfireUrl: string option) (lastChecked: DateTimeOffset option) : Record =
+    { Number = number
+      Title = title
+      Description = $"Beschreibung {number}"
+      LinkfireUrl = linkfireUrl
+      SpotifyUrl = None
+      AppleMusicUrl = None
+      AmazonMusicUrl = None
+      DeezerUrl = None
+      LastChecked = lastChecked }

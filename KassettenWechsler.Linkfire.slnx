@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/KassettenWechsler.Linkfire.fsproj" />
+  <Project Path="tests/KassettenWechsler.Linkfire.Tests.fsproj" />
+</Solution>
