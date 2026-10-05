@@ -176,4 +176,14 @@ The app runs once per invocation and does not schedule itself. Use systemd timer
 dotnet test tests/KassettenWechsler.Linkfire.Tests.fsproj
 ```
 
+### Live integration tests
+
+`integration_tests/KassettenWechsler.Linkfire.Integration.Tests.fsproj` runs two tests against the real sites: a structural check of the tkkg.de catalogue crawl, and one Linkfire page resolve through Chromium for the first Linkfire-sourced entry. They hit tkkg.de and linkfire.com; the Linkfire part makes exactly one navigation. The project is not in `KassettenWechsler.Linkfire.slnx`, and both tests fail unless the gate is set:
+
+```
+LINKFIRE_LIVE_TESTS=1 dotnet test integration_tests/KassettenWechsler.Linkfire.Integration.Tests.fsproj
+```
+
+They need network access and Chromium for Playwright. A failure can mean the site changed rather than the code, so read the message before changing code.
+
 Design documents: `src/new_spec.md` (functional specification), `src/implementation_architecture.md` (architecture and decision log).
