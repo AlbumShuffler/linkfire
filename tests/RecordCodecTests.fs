@@ -17,6 +17,7 @@ let private linkRecord : Record =
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = Some stamp }
 
 let private directRecord : Record =
@@ -28,10 +29,11 @@ let private directRecord : Record =
       AppleMusicUrl = Some "https://music.apple.com/de/album/a"
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = None }
 
 let private storedJson (number: int) (extra: string) : string =
-    $"""[{{"number": {number}, "title": "T", "description": "D", "linkfire_url": null, "spotify_url": null, "apple_music_url": null, "amazon_music_url": null, "deezer_url": null, "last_checked": null{extra}}}]"""
+    $"""[{{"number": {number}, "title": "T", "description": "D", "linkfire_url": null, "spotify_url": null, "apple_music_url": null, "amazon_music_url": null, "deezer_url": null, "youtube_music_url": null, "youtube_list_id": null, "last_checked": null{extra}}}]"""
 
 let private errorsOf (result: Result<Record list, string list>) : string list =
     match result with
@@ -41,6 +43,11 @@ let private errorsOf (result: Result<Record list, string list>) : string list =
 [<Fact>]
 let ``encode then decode returns the same records`` () =
     Expect.equal (Ok [ linkRecord; directRecord ]) (decode (encode [ linkRecord; directRecord ]))
+
+[<Fact>]
+let ``a record with youtube_music_url and youtube_list_id round-trips`` () =
+    let withYoutube = { linkRecord with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_la82gzBUhXv"; YoutubeListId = Some "OLAK5uy_kRv2ylSZJaIBFdf3ZPqKMeBadFqVg8BBE" }
+    Expect.equal (Ok [ withYoutube ]) (decode (encode [ withYoutube ]))
 
 [<Fact>]
 let ``keys are snake_case and every key is written, nulls included`` () =
@@ -70,7 +77,7 @@ let ``non-ascii text is written as is`` () =
 [<Fact>]
 let ``the example record from the specification decodes`` () =
     let json =
-        """[{"number": 241, "title": "TKKG Folge 241", "description": "...", "linkfire_url": "https://linkfire.com/some-artist", "spotify_url": "https://open.spotify.com/artist/x", "apple_music_url": null, "amazon_music_url": null, "deezer_url": null, "last_checked": "2026-08-01T10:15:30Z"}]"""
+        """[{"number": 241, "title": "TKKG Folge 241", "description": "...", "linkfire_url": "https://linkfire.com/some-artist", "spotify_url": "https://open.spotify.com/artist/x", "apple_music_url": null, "amazon_music_url": null, "deezer_url": null, "youtube_music_url": null, "youtube_list_id": null, "last_checked": "2026-08-01T10:15:30Z"}]"""
 
     Expect.equal (Ok [ { linkRecord with Description = "..."; LinkfireUrl = Some "https://linkfire.com/some-artist"; SpotifyUrl = Some "https://open.spotify.com/artist/x" } ]) (decode json)
 
@@ -89,6 +96,27 @@ let ``invalid json is rejected`` () =
 [<Fact>]
 let ``a bad url is rejected`` () =
     decode (storedJson 1 "" |> fun s -> s.Replace("\"spotify_url\": null", "\"spotify_url\": \"not a url\"")) |> errorsOf |> should haveLength 1
+
+[<Fact>]
+let ``an http url is rejected in every stored url field and the error names the field`` () =
+    for field in [ "linkfire_url"; "spotify_url"; "apple_music_url"; "amazon_music_url"; "deezer_url" ] do
+        let json = storedJson 1 "" |> fun s -> s.Replace($"\"%s{field}\": null", $"\"%s{field}\": \"http://example.com/x\"")
+        let errors = decode json |> errorsOf
+        errors |> should haveLength 1
+        errors.Head.Contains $"record 0: %s{field} is not an absolute https URL" |> should equal true
+
+[<Fact>]
+let ``https urls are accepted in every stored url field`` () =
+    let httpsUrls =
+        [ "linkfire_url", "https://linkfire.com/x"
+          "spotify_url", "https://open.spotify.com/a"
+          "apple_music_url", "https://music.apple.com/a"
+          "amazon_music_url", "https://music.amazon.com/a"
+          "deezer_url", "https://www.deezer.com/a" ]
+    let json =
+        httpsUrls
+        |> List.fold (fun (s: string) (field, url) -> s.Replace($"\"%s{field}\": null", $"\"%s{field}\": \"%s{url}\"")) (storedJson 1 "")
+    decode json |> Result.isOk |> should equal true
 
 [<Fact>]
 let ``last_checked on a direct record is rejected`` () =
@@ -112,6 +140,8 @@ let private fullFields : (string * string) list =
       "apple_music_url", "null"
       "amazon_music_url", "null"
       "deezer_url", "null"
+      "youtube_music_url", "null"
+      "youtube_list_id", "null"
       "last_checked", "null" ]
 
 let private recordArray (fields: (string * string) list) : string =
@@ -129,6 +159,7 @@ let ``explicit nulls decode to absent optional fields`` () =
           AppleMusicUrl = None
           AmazonMusicUrl = None
           DeezerUrl = None
+          YoutubeMusicUrl = None; YoutubeListId = None
           LastChecked = None }
 
     Expect.equal (Ok [ expected ]) (decode (recordArray fullFields))
@@ -148,3 +179,35 @@ let ``a null title or description is rejected`` () =
 [<Fact>]
 let ``an empty array decodes to no records`` () =
     Expect.equal (Ok []) (decode "[]")
+
+[<Fact>]
+let ``youtube_music_url accepts the canonical browse form and is written after deezer_url`` () =
+    let browse = "https://music.youtube.com/browse/MPREb_la82gzBUhXv"
+    let json = storedJson 1 "" |> fun s -> s.Replace("\"youtube_music_url\": null", $"\"youtube_music_url\": \"%s{browse}\"")
+    match decode json with
+    | Ok [ record ] -> record.YoutubeMusicUrl |> should equal (Some browse)
+    | other -> failwith $"expected one record, got %A{other}"
+    let text = encode [ { linkRecord with YoutubeMusicUrl = Some browse } ]
+    (text.IndexOf "deezer_url" < text.IndexOf "youtube_music_url" && text.IndexOf "youtube_music_url" < text.IndexOf "last_checked") |> should equal true
+
+[<Fact>]
+let ``youtube_music_url must be the canonical browse form`` () =
+    for value in [ "https://music.youtube.com/playlist?list=OLAK5uy_abc"; "http://music.youtube.com/browse/MPREb_abc"; "https://music.youtube.com/browse/PLabc"; "https://music.youtube.com/browse/MPREb_abc?si=1"; "https://www.youtube.com/browse/MPREb_abc" ] do
+        let json = storedJson 1 "" |> fun s -> s.Replace("\"youtube_music_url\": null", $"\"youtube_music_url\": \"%s{value}\"")
+        let errors = decode json |> errorsOf
+        errors |> should haveLength 1
+        errors.Head.Contains "record 0: youtube_music_url must be a browse URL" |> should equal true
+
+[<Fact>]
+let ``youtube_list_id must be an album list id and needs a youtube_music_url`` () =
+    let browse = "https://music.youtube.com/browse/MPREb_la82gzBUhXv"
+    let withFields (url: string) (listId: string) =
+        storedJson 1 "" |> fun s -> s.Replace("\"youtube_music_url\": null", $"\"youtube_music_url\": %s{url}").Replace("\"youtube_list_id\": null", $"\"youtube_list_id\": %s{listId}")
+    decode (withFields $"\"{browse}\"" "\"OLAK5uy_abc\"") |> errorsOf |> should be Empty
+    decode (withFields $"\"{browse}\"" "\"PLabc\"") |> errorsOf |> should haveLength 1
+    decode (withFields "null" "\"OLAK5uy_abc\"") |> errorsOf |> should haveLength 1
+
+[<Fact>]
+let ``a stored record without youtube_list_id is malformed`` () =
+    let json = storedJson 1 "" |> fun s -> s.Replace("\"youtube_list_id\": null, ", "")
+    decode json |> errorsOf |> should haveLength 1

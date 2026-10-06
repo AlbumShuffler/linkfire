@@ -51,10 +51,11 @@ let ``log level accepts info and debug only`` () =
     load "discover" (env (valid @ [ "LOG_LEVEL", "trace" ])) |> errorsOf |> should haveLength 1
 
 [<Fact>]
-let ``pause must be a non-negative integer for resolve only`` () =
+let ``pause must be a non-negative integer for resolve and discover`` () =
     load "resolve" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> errorsOf |> should haveLength 1
     load "resolve" (env (valid @ [ "LINKFIRE_PAUSE_MS", "-1" ])) |> errorsOf |> should haveLength 1
-    load "discover" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> expectOk |> _.LinkfirePauseMs |> should equal 60000
+    load "discover" (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> errorsOf |> should haveLength 1
+    load "discover" (env (valid @ [ "LINKFIRE_PAUSE_MS", "-1" ])) |> errorsOf |> should haveLength 1
 
 [<Fact>]
 let ``an unknown command is an error`` () =

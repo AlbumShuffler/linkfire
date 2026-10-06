@@ -40,6 +40,7 @@ let private record241 : Record =
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = None }
 
 let private respondWith (status: HttpStatusCode) (body: string) : HttpRequestMessage -> HttpResponseMessage =

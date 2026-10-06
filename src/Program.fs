@@ -16,23 +16,23 @@ let private lookupEnv (name: string) : string option =
     | null -> None
     | value -> Some value
 
-let private runDiscover (store: GitHubStore) (logger: Logger) : Task<Result<RunOutcome, exn>> =
+let private runDiscover (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome, exn>> =
     task {
         use http = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
-        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; Clock = clock; Log = logger }
+        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; YouTube = youtube; Clock = clock; Log = logger }
         try
             let! outcome = Pipelines.Discover.run ports
             return Ok outcome
         with ex -> return Error ex
     }
 
-let private runResolve (store: GitHubStore) (pauseMs: int) (logger: Logger) : Task<Result<RunOutcome, exn>> =
+let private runResolve (store: GitHubStore) (pacer: Adapters.Pacer.Pacer) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome, exn>> =
     task {
-        let session = Adapters.LinkfireBrowser.create pauseMs logger
+        let session = Adapters.LinkfireBrowser.create pacer logger
         let! result =
             task {
                 try
-                    let ports : ResolvePorts = { Store = store; Resolver = session.Resolver; Clock = clock; Log = logger }
+                    let ports : ResolvePorts = { Store = store; Resolver = session.Resolver; YouTube = youtube; Clock = clock; Log = logger }
                     let! outcome = Pipelines.Resolve.run ports
                     return Ok outcome
                 with ex -> return Error ex
@@ -53,9 +53,13 @@ let private run (command: string) : Task<int> =
             logger.Emit Info "run.start" [ "command", S command ]
             use handler = new SocketsHttpHandler()
             let store = Adapters.GitHubStore.create config.GitHub (handler :> HttpMessageHandler) logger
+            use youtubeHandler = Adapters.YouTubeMusicHttp.createHandler ()
+            use youtubeClient = Adapters.YouTubeMusicHttp.createClient youtubeHandler
+            let pacer = Adapters.Pacer.create config.LinkfirePauseMs
+            let youtube = Adapters.YouTubeMusicHttp.create youtubeClient pacer logger
             let! result =
-                if command = "discover" then runDiscover store logger
-                else runResolve store config.LinkfirePauseMs logger
+                if command = "discover" then runDiscover store youtube logger
+                else runResolve store pacer youtube logger
             match result with
             | Ok outcome ->
                 let code = exitCode outcome

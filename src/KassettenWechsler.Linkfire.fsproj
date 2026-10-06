@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <Compile Include="Model.fs" />
+    <Compile Include="Core\YouTubeMusic.fs" />
     <Compile Include="Core\Providers.fs" />
     <Compile Include="Core\Validation.fs" />
     <Compile Include="Core\RecordCodec.fs" />
@@ -14,14 +15,18 @@
     <Compile Include="Core\Resolution.fs" />
     <Compile Include="Catalogue\TkkgCatalogue.fs" />
     <Compile Include="Catalogue\LinkfireExtraction.fs" />
+    <Compile Include="Catalogue\YouTubeMusicPage.fs" />
     <Compile Include="Ports.fs" />
     <Compile Include="Outcome.fs" />
     <Compile Include="Config.fs" />
+    <Compile Include="Pipelines\YouTubeStep.fs" />
     <Compile Include="Pipelines\Discover.fs" />
     <Compile Include="Pipelines\Resolve.fs" />
+    <Compile Include="Adapters\Pacer.fs" />
     <Compile Include="Adapters\GitHubStore.fs" />
     <Compile Include="Adapters\TkkgHttp.fs" />
     <Compile Include="Adapters\LinkfireBrowser.fs" />
+    <Compile Include="Adapters\YouTubeMusicHttp.fs" />
     <Compile Include="Adapters\ConsoleLogger.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

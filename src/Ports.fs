@@ -30,9 +30,15 @@ type ResolveError =
     | ClientError of status: int
     | Extraction of string
     | BrowserUnavailable of string
+    | YouTubeUnresolved of detail: string   // YouTube page changed: no single browse ID or not the album asked for
 
 type LinkfireResolver = {
     Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL
+}
+
+/// Episode number, album list ID (OLAK5uy_...) -> browse ID (MPREb_...), or None when YouTube answers 404.
+type YouTubeMusicLookup = {
+    BrowseIdOf : int -> string -> Task<Result<string option, ResolveError>>
 }
 
 type Level = Debug | Info | Warning
@@ -41,5 +47,5 @@ type Logger = { Emit : Level -> string -> (string * LogValue) list -> unit }
 
 type Clock = { UtcNow : unit -> DateTimeOffset }
 
-type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Clock : Clock; Log : Logger }
-type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; Clock : Clock; Log : Logger }
+type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; YouTube : YouTubeMusicLookup; Clock : Clock; Log : Logger }
+type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; YouTube : YouTubeMusicLookup; Clock : Clock; Log : Logger }

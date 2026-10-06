@@ -7,6 +7,8 @@ type ProviderLinks = {
     AppleMusicUrl  : string option
     AmazonMusicUrl : string option
     DeezerUrl      : string option
+    YoutubeMusicUrl : string option
+    YoutubeListId   : string option
 }
 
 /// Stored record. Primary key: Number (unique). Sourced state is derived: LinkfireUrl.IsSome.
@@ -19,6 +21,8 @@ type Record = {
     AppleMusicUrl  : string option
     AmazonMusicUrl : string option
     DeezerUrl      : string option
+    YoutubeMusicUrl : string option
+    YoutubeListId  : string option
     LastChecked    : DateTimeOffset option
 }
 
@@ -32,4 +36,6 @@ type CandidateRecord = {
     AppleMusicUrl: string option
     AmazonMusicUrl: string option
     DeezerUrl: string option
+    YoutubeMusicUrl: string option
+    YoutubeListId: string option
 }

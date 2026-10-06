@@ -39,7 +39,7 @@ let ``entry with a Linkfire button keeps only the Linkfire url`` () =
                                      CandidateRecord.SpotifyUrl = None
                                      CandidateRecord.AppleMusicUrl = None
                                      CandidateRecord.AmazonMusicUrl = None
-                                     CandidateRecord.DeezerUrl = None } ]
+                                     CandidateRecord.DeezerUrl = None; CandidateRecord.YoutubeMusicUrl = None; CandidateRecord.YoutubeListId = None } ]
 
 [<Fact>]
 let ``entry without a Linkfire button classifies its direct provider links`` () =
@@ -70,6 +70,32 @@ let ``entry without a Linkfire button does not inherit the Linkfire url of anoth
     let direct = page.Entries |> List.find (fun e -> e.Number = 242)
     direct.LinkfireUrl |> should equal None
     direct.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/s2")
+
+[<Fact>]
+let ``an http provider link is not stored and an https link of the same entry is kept`` () =
+    let page = parsePage (pageOf [ directEntry "242" [ "http://open.spotify.com/album/s2"; "https://music.apple.com/de/album/a2" ] ])
+
+    page.Errors |> should be Empty
+    let entry = page.Entries.Head
+    entry.SpotifyUrl |> should equal None
+    entry.AppleMusicUrl |> should equal (Some "https://music.apple.com/de/album/a2")
+
+[<Fact>]
+let ``an entry whose only provider link is http is an error`` () =
+    let page = parsePage (pageOf [ directEntry "242" [ "http://open.spotify.com/album/s2" ] ])
+
+    page.Entries |> should be Empty
+    page.Errors |> should haveLength 1
+
+[<Fact>]
+let ``an http linkfire href is kept by the parser and rejected by candidate validation`` () =
+    let page = parsePage (pageOf [ linkEntry "241" "http://linkfire.com/tkkg-241" ])
+
+    page.Errors |> should be Empty
+    page.Entries.Head.LinkfireUrl |> should equal (Some "http://linkfire.com/tkkg-241")
+    match Core.Validation.candidates page.Entries with
+    | Error errors -> errors.Head.Contains "linkfire_url is not an absolute https URL" |> should equal true
+    | Ok _ -> failwith "expected validation to reject the http linkfire url"
 
 [<Fact>]
 let ``entry without an episode number is reported as an error`` () =
@@ -205,3 +231,8 @@ let ``crawl continues past a page whose only entries are skipped`` () =
 
     Expect.equal (Ok [ 241 ]) ((crawl fetch).Result |> Result.map (List.map _.Number))
 
+
+[<Fact>]
+let ``a youtube music link of a direct entry is kept as the raw candidate url`` () =
+    let page = parsePage (pageOf [ directEntry "241" [ "https://music.youtube.com/playlist?list=OLAK5uy_abc" ] ])
+    page.Entries.Head.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/playlist?list=OLAK5uy_abc")

@@ -5,6 +5,7 @@ open System.Threading.Tasks
 open Microsoft.Playwright
 open KassettenWechsler.Linkfire
 open Ports
+open Adapters.Pacer
 
 let private serviceSelector = "span[data-test='music-service-item-button-label']"
 let private timeoutMs = 30000f
@@ -35,10 +36,9 @@ let private installChromium () : int =
 
 /// One browser per Resolve run, launched on first use, closed by DisposeAsync. Navigations after the first
 /// wait pauseMs. Chromium is installed by `install` on first browser use, once per session (ADR-28 superseded).
-type Session(pauseMs: int, logger: Logger, install: unit -> int) =
+type Session(pacer: Pacer, logger: Logger, install: unit -> int) =
     let mutable playwright : IPlaywright = null
     let mutable browser : IBrowser = null
-    let mutable navigations = 0
 
     member private _.EnsureBrowser() : Task<Result<IBrowser, string>> =
         task {
@@ -88,13 +88,12 @@ type Session(pauseMs: int, logger: Logger, install: unit -> int) =
             match! this.EnsureBrowser() with
             | Error message -> return Error (BrowserUnavailable message)
             | Ok current ->
-                if navigations > 0 then do! Task.Delay(pauseMs)
-                navigations <- navigations + 1
+                do! pacer.Pace()
                 let stopwatch = System.Diagnostics.Stopwatch.StartNew()
                 let! (result, status) = this.Navigate(current, url)
                 let statusField = match status with Some code -> I code | None -> Null
                 logger.Emit Debug "resolve.navigate"
-                    [ "number", I number; "url", S url; "elapsed_ms", I (int stopwatch.ElapsedMilliseconds); "status", statusField ]
+                    [ "number", I number; "target", S "linkfire"; "url", S url; "elapsed_ms", I (int stopwatch.ElapsedMilliseconds); "status", statusField ]
                 return result
         }
 
@@ -113,4 +112,4 @@ type Session(pauseMs: int, logger: Logger, install: unit -> int) =
     interface IAsyncDisposable with
         member this.DisposeAsync() : ValueTask = ValueTask(this.CloseAsync())
 
-let create (pauseMs: int) (logger: Logger) : Session = new Session(pauseMs, logger, installChromium)
+let create (pacer: Pacer) (logger: Logger) : Session = new Session(pacer, logger, installChromium)

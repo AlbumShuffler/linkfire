@@ -52,7 +52,7 @@ All configuration comes from environment variables.
 | `GITHUB_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
 | `GITHUB_REF` | no | `main` | both | Branch to read from and commit to. |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug`. |
-| `LINKFIRE_PAUSE_MS` | no | `60000` | resolve | Pause in milliseconds before each Linkfire page load after the first. At the default, an hourly run resolves about 59 records at most. |
+| `LINKFIRE_PAUSE_MS` | no | `60000` | both | Pause in milliseconds before each external request after the first of a run: each Linkfire page load (`resolve`) and each YouTube Music playlist page (both commands). At the default, an hourly run resolves about 59 records at most. |
 
 Example:
 
@@ -125,16 +125,19 @@ Useful events:
 | `discover.skip` | A catalogue entry excluded by the title blacklist, with its `number` and `title`. |
 | `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
 | `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
+| `record.youtube_skip` / `record.youtube_unresolved` | A YouTube link was not an album link and was ignored (`skip`), or YouTube Music had no page for the album (`unresolved`, `reason = not_found`). |
+| `discover.youtube_skip` / `discover.youtube_unresolved` / `discover.youtube_fail` | The same for catalogue links in `discover`. `discover.youtube_fail` means a YouTube failure stopped the run with nothing written. |
 | `resolve.progress` | `done` and `total` after each resolved record. |
 | `run.stop` | `resolve` stopped early, with the reason. |
 | `catalogue.page` (debug) | Each catalogue page fetched: `page`, `url`, `entries`, `errors`, `elapsed_ms`. |
 | `discover.entry` / `discover.reconcile` (debug) | Each catalogue entry, and the reconcile decision (`case`) for each `number`. |
-| `resolve.navigate` (debug) | Each Linkfire navigation: `number`, `url`, `status`, `elapsed_ms`. |
+| `resolve.navigate` (debug) | Each Linkfire navigation: `number`, `target` (`linkfire`), `url`, `status`, `elapsed_ms`. |
 | `github.request` (debug) | Each GitHub REST call: `method`, `path` (no query string), `status`, `elapsed_ms`. |
+| `youtube.lookup` (debug) | Each YouTube Music playlist page fetch: `number`, `status`, `elapsed_ms`. The page itself is never logged. |
 | `push.ok` / `push.skip` / `push.conflict` | Commit made, skipped because nothing changed, or rejected because the file changed underneath. |
 | `run.fatal` | Unexpected error; the exception type and message are logged. |
 
-The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links) and `browser_unavailable`.
+The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links), `browser_unavailable` and `youtube_unresolved` (a YouTube Music playlist page that changed: no single browse ID, or not the album asked for). `record.fail` also has `stage`: `linkfire` or `youtube`. A single 404 from YouTube Music is not a stop: the field stays null and `record.youtube_unresolved` is logged. Three 404s in a row in one run stop it as `youtube_unresolved`.
 
 ### Log format
 
@@ -175,7 +178,12 @@ Secrets are never logged: not the token, not `Authorization` headers, not GitHub
 
 - Each run commits at most once, so a run either records its changes or nothing.
 - Stored records must contain every key. A hand-edited file with a missing key is rejected.
-- Only Spotify, Apple Music, Amazon Music and Deezer links are stored. Other hosts are ignored.
+- Only Spotify, Apple Music, Amazon Music, Deezer and YouTube Music links are stored. Other hosts are ignored.
+- YouTube Music is stored only as the album browse link `https://music.youtube.com/browse/MPREb_...`, with the album list id it came from (`youtube_list_id`). A playlist link from Linkfire or the catalogue is converted by one fetch of the playlist page. The stored browse link is reused while the list id is unchanged, and fetched again when it changes.
+- A single YouTube 404 for an album is a warning (`youtube_unresolved`, `reason = not_found`). The run continues and that field stays null. Three 404s in a row stop the run as `youtube_unresolved`; any success in between resets the count.
+- A persistent YouTube stop (a changed page, HTTP 401, 403, 429, 5xx, any other 4xx, or a timeout) freezes `resolve` on the same record: it stays the oldest, so every hourly run stops there until YouTube answers again.
+- The first `discover` run after this change makes one YouTube fetch per catalogue playlist link, one after another. The first request of a run is not paced; each later one waits `LINKFIRE_PAUSE_MS` first.
+- The YouTube conversion reads the browse ID from the page. If YouTube changes the page, `resolve` and `discover` stop with `youtube_unresolved`. This is deliberate; it is not a warning. `resolve` still writes the records it resolved before the stop; `discover` writes nothing.
 - Discover has no retries. A transient catalogue error fails that week's run; the next week's run retries.
 - Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest-checked records.
 - If the Chromium process crashes in the middle of a `resolve` run, the whole process exits and nothing from that run is committed. This is accepted for the first version.

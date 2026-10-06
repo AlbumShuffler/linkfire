@@ -16,7 +16,7 @@ let private direct (number: int) (title: string) (spotify: string option) : Cand
       SpotifyUrl = spotify
       AppleMusicUrl = None
       AmazonMusicUrl = None
-      DeezerUrl = None }
+      DeezerUrl = None; YoutubeMusicUrl = None; YoutubeListId = None }
 
 let private viaLinkfire (number: int) (title: string) (url: string) : CandidateRecord =
     { Number = number
@@ -26,7 +26,7 @@ let private viaLinkfire (number: int) (title: string) (url: string) : CandidateR
       SpotifyUrl = None
       AppleMusicUrl = None
       AmazonMusicUrl = None
-      DeezerUrl = None }
+      DeezerUrl = None; YoutubeMusicUrl = None; YoutubeListId = None }
 
 let private storedDirect (number: int) (title: string) (spotify: string option) : Record =
     { Number = number
@@ -37,6 +37,7 @@ let private storedDirect (number: int) (title: string) (spotify: string option) 
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = None }
 
 let private storedLinkfire (number: int) (title: string) (url: string) (spotify: string option) : Record =
@@ -48,6 +49,7 @@ let private storedLinkfire (number: int) (title: string) (url: string) (spotify:
       AppleMusicUrl = Some "https://music.apple.com/de/album/resolved"
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = Some stamp }
 
 let private spotifyS1 = "https://open.spotify.com/album/s1"
@@ -155,3 +157,38 @@ let ``reconcile reports one decision per number, in number order`` () =
 
     result.Decisions |> should equal [ 1, DirectUpdated; 2, Inserted; 3, Deleted ]
 
+
+[<Fact>]
+let ``reset for re-resolution clears the youtube field with the other provider fields`` () =
+    let stored = { storedLinkfire 1 "Titel" "https://linkfire.com/old" (Some spotifyS1) with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_old"; YoutubeListId = Some "OLAK5uy_old" }
+    let case, record = resultOf (Some stored) (Some (viaLinkfire 1 "Titel" "https://linkfire.com/new"))
+    case |> should equal ResetForReresolution
+    record.YoutubeMusicUrl |> should equal None
+    record.YoutubeListId |> should equal None
+
+[<Fact>]
+let ``direct updated compares and overwrites the youtube field`` () =
+    let stored = { storedDirect 1 "Titel" None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_old" }
+    let candidate = { direct 1 "Titel" None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_new" }
+    let case, record = resultOf (Some stored) (Some candidate)
+    case |> should equal DirectUpdated
+    record.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_new")
+
+[<Fact>]
+let ``direct updated compares the youtube list id and overwrites it when only the list id changed`` () =
+    let url = Some "https://music.youtube.com/browse/MPREb_same"
+    let stored = { storedDirect 1 "Titel" None with YoutubeMusicUrl = url; YoutubeListId = Some "OLAK5uy_old" }
+    let candidate = { direct 1 "Titel" None with YoutubeMusicUrl = url; YoutubeListId = Some "OLAK5uy_new" }
+    let case, record = resultOf (Some stored) (Some candidate)
+    case |> should equal DirectUpdated
+    record.YoutubeListId |> should equal (Some "OLAK5uy_new")
+
+[<Fact>]
+let ``metadata update keeps the youtube url and its list id`` () =
+    let url = Some "https://music.youtube.com/browse/MPREb_keep"
+    let stored = { storedLinkfire 1 "Alt" "https://linkfire.com/a" (Some spotifyS1) with YoutubeMusicUrl = url; YoutubeListId = Some "OLAK5uy_keep" }
+    let candidate = viaLinkfire 1 "Neu" "https://linkfire.com/a"
+    let case, record = resultOf (Some stored) (Some candidate)
+    case |> should equal MetadataUpdated
+    record.YoutubeMusicUrl |> should equal url
+    record.YoutubeListId |> should equal (Some "OLAK5uy_keep")

@@ -41,11 +41,12 @@ let resolveErrorKind (error: ResolveError) : string =
     | ClientError _ -> "client_error"
     | Extraction _ -> "extraction"
     | BrowserUnavailable _ -> "browser_unavailable"
+    | YouTubeUnresolved _ -> "youtube_unresolved"
 
 let resolveErrorStatus (error: ResolveError) : int option =
     match error with
     | Blocked status | ServerError status | ClientError status -> Some status
-    | Timeout _ | Extraction _ | BrowserUnavailable _ -> None
+    | Timeout _ | Extraction _ | BrowserUnavailable _ | YouTubeUnresolved _ -> None
 
 let resolveErrorText (error: ResolveError) : string =
     match error with
@@ -55,9 +56,21 @@ let resolveErrorText (error: ResolveError) : string =
     | ClientError status -> $"Linkfire client error (HTTP %i{status})"
     | Extraction detail -> $"Linkfire page could not be extracted: %s{detail}"
     | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"
+    | YouTubeUnresolved detail -> $"YouTube Music page could not be read: %s{detail}"
+
+/// The same categories as resolveErrorText, worded for the YouTube Music service. Used for YouTube lookups in Discover.
+let youtubeErrorText (error: ResolveError) : string =
+    match error with
+    | Blocked status -> $"blocked by YouTube Music (HTTP %i{status})"
+    | Timeout _ -> "YouTube Music did not respond in time"
+    | ServerError status -> $"YouTube Music server error (HTTP %i{status})"
+    | ClientError status -> $"YouTube Music client error (HTTP %i{status})"
+    | YouTubeUnresolved detail -> $"YouTube Music page could not be read: %s{detail}"
+    | Extraction detail -> $"YouTube Music page could not be extracted: %s{detail}"
+    | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"
 
 /// Cause text for logs. Only failures that carry a cause have one; HTTP status errors are described by their status.
 let resolveErrorDetail (error: ResolveError) : string option =
     match error with
-    | Timeout detail | Extraction detail | BrowserUnavailable detail -> Some detail
+    | Timeout detail | Extraction detail | BrowserUnavailable detail | YouTubeUnresolved detail -> Some detail
     | Blocked _ | ServerError _ | ClientError _ -> None

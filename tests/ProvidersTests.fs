@@ -9,7 +9,7 @@ let private links (spotify: string option) (apple: string option) (amazon: strin
     { ProviderLinks.SpotifyUrl = spotify
       ProviderLinks.AppleMusicUrl = apple
       ProviderLinks.AmazonMusicUrl = amazon
-      ProviderLinks.DeezerUrl = deezer }
+      ProviderLinks.DeezerUrl = deezer; ProviderLinks.YoutubeMusicUrl = None; ProviderLinks.YoutubeListId = None }
 
 [<Fact>]
 let ``each provider is recognised by its exact host`` () =
@@ -54,3 +54,24 @@ let ``the first matching url wins per provider`` () =
 [<Fact>]
 let ``unknown hosts are not classified`` () =
     classify [ "https://tgrmd.de/product/play/1"; "https://www.bookbeat.com/x" ] |> isEmpty |> should equal true
+
+[<Fact>]
+let ``music.youtube.com links are classified in both browse and playlist form`` () =
+    classify [ "https://music.youtube.com/browse/MPREb_abc" ] |> fun l -> l.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_abc")
+    classify [ "https://music.youtube.com/playlist?list=OLAK5uy_abc" ] |> fun l -> l.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/playlist?list=OLAK5uy_abc")
+
+[<Fact>]
+let ``youtube lookalikes and non-https youtube urls are not classified`` () =
+    classify [ "https://music.youtube.com.evil.net/browse/MPREb_abc"; "http://music.youtube.com/browse/MPREb_abc"; "https://www.youtube.com/browse/MPREb_abc" ]
+    |> isEmpty
+    |> should equal true
+
+[<Fact>]
+let ``an album link wins over a watch link listed before it`` () =
+    let album = "https://music.youtube.com/playlist?list=OLAK5uy_abc"
+    classify [ "https://music.youtube.com/watch?v=abc"; album ] |> fun l -> l.YoutubeMusicUrl |> should equal (Some album)
+    classify [ "https://music.youtube.com/watch?v=abc"; "https://music.youtube.com/browse/MPREb_abc" ] |> fun l -> l.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_abc")
+
+[<Fact>]
+let ``without an album link the first youtube link is kept`` () =
+    classify [ "https://music.youtube.com/watch?v=first"; "https://music.youtube.com/channel/UC1" ] |> fun l -> l.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/watch?v=first")

@@ -18,6 +18,7 @@ let private linkfire (number: int) (lastChecked: DateTimeOffset option) (spotify
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = lastChecked }
 
 let private direct (number: int) : Record =
@@ -29,13 +30,14 @@ let private direct (number: int) : Record =
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = None }
 
 let private links (spotify: string option) (apple: string option) : ProviderLinks =
     { ProviderLinks.SpotifyUrl = spotify
       ProviderLinks.AppleMusicUrl = apple
       ProviderLinks.AmazonMusicUrl = None
-      ProviderLinks.DeezerUrl = None }
+      ProviderLinks.DeezerUrl = None; ProviderLinks.YoutubeMusicUrl = None; ProviderLinks.YoutubeListId = None }
 
 [<Fact>]
 let ``queue: never-resolved first, then oldest, ties by number, direct records excluded`` () =
@@ -89,3 +91,12 @@ let ``merge keeps the original order and changes only resolved records`` () =
     let resolved = { (linkfire 3 None None) with SpotifyUrl = Some "https://open.spotify.com/album/x" }
 
     merge original [ resolved ] |> should equal [ linkfire 1 None None; linkfire 2 None None; resolved ]
+
+[<Fact>]
+let ``a youtube field that extracts as none keeps its previous value and is reported as kept`` () =
+    let stored = { linkfire 1 None (Some "https://open.spotify.com/album/s") with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_old"; YoutubeListId = Some "OLAK5uy_old" }
+    let updated, kind = applyResolved now stored (links (Some "https://open.spotify.com/album/s") None)
+
+    Expect.equal (Retained [ "youtube_music_url" ]) kind
+    updated.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_old")
+    updated.YoutubeListId |> should equal (Some "OLAK5uy_old")

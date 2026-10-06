@@ -91,7 +91,9 @@ let private parseEntry (node: HtmlNode) : Result<CandidateRecord, string> =
                              CandidateRecord.SpotifyUrl = links.SpotifyUrl
                              CandidateRecord.AppleMusicUrl = links.AppleMusicUrl
                              CandidateRecord.AmazonMusicUrl = links.AmazonMusicUrl
-                             CandidateRecord.DeezerUrl = links.DeezerUrl }))))
+                             CandidateRecord.DeezerUrl = links.DeezerUrl
+                             CandidateRecord.YoutubeMusicUrl = links.YoutubeMusicUrl
+                             CandidateRecord.YoutubeListId = None }))))
 
 let private skippedOf (node: HtmlNode) : SkippedEntry option =
     match singleText ".//h3" node with

@@ -3,9 +3,9 @@ module Core.Validation
 open System
 open KassettenWechsler.Linkfire
 
-let isHttpUrl (url: string) : bool =
+let isHttpsUrl (url: string) : bool =
     match Uri.TryCreate(url, UriKind.Absolute) with
-    | true, uri -> uri.Scheme = "http" || uri.Scheme = "https"
+    | true, uri -> uri.Scheme = Uri.UriSchemeHttps
     | _ -> false
 
 let private candidateErrors (c: CandidateRecord) : string list =
@@ -20,9 +20,18 @@ let private candidateErrors (c: CandidateRecord) : string list =
         urls
         |> List.choose (fun (name, url) ->
             match url with
-            | Some u when not (isHttpUrl u) -> Some $"%s{label}: %s{name} is not an absolute http(s) URL"
+            | Some u when not (isHttpsUrl u) -> Some $"%s{label}: %s{name} is not an absolute https URL"
             | _ -> None)
-    let hasProviders = [ c.SpotifyUrl; c.AppleMusicUrl; c.AmazonMusicUrl; c.DeezerUrl ] |> List.exists Option.isSome
+    let youtubeErrors =
+        match c.YoutubeMusicUrl with
+        | Some u when not (Core.YouTubeMusic.isBrowseUrl u) -> [ $"%s{label}: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_..." ]
+        | _ -> []
+    let listIdErrors =
+        match c.YoutubeListId with
+        | Some id when not (Core.YouTubeMusic.isAlbumListId id) -> [ $"%s{label}: youtube_list_id must be an album list id OLAK5uy_..." ]
+        | Some _ when c.YoutubeMusicUrl.IsNone -> [ $"%s{label}: youtube_list_id is set without youtube_music_url" ]
+        | _ -> []
+    let hasProviders = [ c.SpotifyUrl; c.AppleMusicUrl; c.AmazonMusicUrl; c.DeezerUrl; c.YoutubeMusicUrl ] |> List.exists Option.isSome
     let sourceErrors =
         match c.LinkfireUrl.IsSome, hasProviders with
         | true, true -> [ $"%s{label}: has both a Linkfire url and provider urls" ]
@@ -32,12 +41,14 @@ let private candidateErrors (c: CandidateRecord) : string list =
         [ if c.Number <= 0 then $"%s{label}: number must be positive"
           if String.IsNullOrWhiteSpace c.Title then $"%s{label}: title is blank"
           if String.IsNullOrWhiteSpace c.Description then $"%s{label}: description is blank" ]
-    shapeErrors @ urlErrors @ sourceErrors
+    shapeErrors @ urlErrors @ youtubeErrors @ listIdErrors @ sourceErrors
+
+let emptyCatalogueMessage = "no candidates scraped: refusing an empty catalogue"
 
 /// Validates the freshly scraped set. An empty set is rejected: it would otherwise delete every stored record.
 let candidates (entries: CandidateRecord list) : Result<CandidateRecord list, string list> =
     if entries.IsEmpty then
-        Error [ "no candidates scraped: refusing an empty catalogue" ]
+        Error [ emptyCatalogueMessage ]
     else
         let duplicates =
             entries

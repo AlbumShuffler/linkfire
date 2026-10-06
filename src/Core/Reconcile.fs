@@ -19,12 +19,12 @@ let allCases =
 
 let private providersOf (c: CandidateRecord) : ProviderLinks =
     if c.LinkfireUrl.IsSome then
-        { ProviderLinks.SpotifyUrl = None; ProviderLinks.AppleMusicUrl = None; ProviderLinks.AmazonMusicUrl = None; ProviderLinks.DeezerUrl = None }
+        { ProviderLinks.SpotifyUrl = None; ProviderLinks.AppleMusicUrl = None; ProviderLinks.AmazonMusicUrl = None; ProviderLinks.DeezerUrl = None; ProviderLinks.YoutubeMusicUrl = None; ProviderLinks.YoutubeListId = None }
     else
-        { ProviderLinks.SpotifyUrl = c.SpotifyUrl; ProviderLinks.AppleMusicUrl = c.AppleMusicUrl; ProviderLinks.AmazonMusicUrl = c.AmazonMusicUrl; ProviderLinks.DeezerUrl = c.DeezerUrl }
+        { ProviderLinks.SpotifyUrl = c.SpotifyUrl; ProviderLinks.AppleMusicUrl = c.AppleMusicUrl; ProviderLinks.AmazonMusicUrl = c.AmazonMusicUrl; ProviderLinks.DeezerUrl = c.DeezerUrl; ProviderLinks.YoutubeMusicUrl = c.YoutubeMusicUrl; ProviderLinks.YoutubeListId = c.YoutubeListId }
 
 let private withProviders (links: ProviderLinks) (r: Record) : Record =
-    { r with SpotifyUrl = links.SpotifyUrl; AppleMusicUrl = links.AppleMusicUrl; AmazonMusicUrl = links.AmazonMusicUrl; DeezerUrl = links.DeezerUrl }
+    { r with SpotifyUrl = links.SpotifyUrl; AppleMusicUrl = links.AppleMusicUrl; AmazonMusicUrl = links.AmazonMusicUrl; DeezerUrl = links.DeezerUrl; YoutubeMusicUrl = links.YoutubeMusicUrl; YoutubeListId = links.YoutubeListId }
 
 let private fromCandidate (c: CandidateRecord) : Record =
     let links = providersOf c
@@ -36,6 +36,8 @@ let private fromCandidate (c: CandidateRecord) : Record =
       AppleMusicUrl = links.AppleMusicUrl
       AmazonMusicUrl = links.AmazonMusicUrl
       DeezerUrl = links.DeezerUrl
+      YoutubeMusicUrl = links.YoutubeMusicUrl
+      YoutubeListId = links.YoutubeListId
       LastChecked = None }
 
 let private providersDiffer (e: Record) (c: CandidateRecord) : bool =
@@ -43,6 +45,8 @@ let private providersDiffer (e: Record) (c: CandidateRecord) : bool =
     || e.AppleMusicUrl <> c.AppleMusicUrl
     || e.AmazonMusicUrl <> c.AmazonMusicUrl
     || e.DeezerUrl <> c.DeezerUrl
+    || e.YoutubeMusicUrl <> c.YoutubeMusicUrl
+    || e.YoutubeListId <> c.YoutubeListId
 
 let private metadataDiffers (e: Record) (c: CandidateRecord) : bool =
     e.Title <> c.Title || e.Description <> c.Description
@@ -64,6 +68,8 @@ let reconcileOne (existing: Record option) (candidate: CandidateRecord option) :
                     AppleMusicUrl = None
                     AmazonMusicUrl = None
                     DeezerUrl = None
+                    YoutubeMusicUrl = None
+                    YoutubeListId = None
                     LastChecked = None }
             ResetForReresolution, Some (withMetadata reset)
         | Some _, None ->

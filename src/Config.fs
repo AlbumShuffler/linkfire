@@ -59,7 +59,7 @@ let private errorsOf (result: Result<'a, string>) : string list =
     | Error e -> [ e ]
 
 /// Pure: reads settings through the lookup function. Every problem is collected; nothing is read from the environment here.
-/// LINKFIRE_PAUSE_MS is only validated for `resolve`.
+/// LINKFIRE_PAUSE_MS is validated for both commands: an invalid value is an error, never a silent default.
 let load (command: string) (lookup: string -> string option) : Result<AppConfig, string list> =
     let setting (name: string) = lookup name |> Option.map _.Trim() |> Option.filter (fun v -> v <> "")
     let withDefault (name: string) (fallback: string) = setting name |> Option.defaultValue fallback
@@ -69,9 +69,7 @@ let load (command: string) (lookup: string -> string option) : Result<AppConfig,
     let path = Ok (withDefault "GITHUB_PATH" "data/records.json")
     let gitRef = Ok (withDefault "GITHUB_REF" "main")
     let level = parseLogLevel (withDefault "LOG_LEVEL" "info")
-    let pause =
-        if command = "resolve" then parsePauseMs (withDefault "LINKFIRE_PAUSE_MS" (string defaultLinkfirePauseMs))
-        else Ok defaultLinkfirePauseMs
+    let pause = parsePauseMs (withDefault "LINKFIRE_PAUSE_MS" (string defaultLinkfirePauseMs))
     let commandCheck = if command = "discover" || command = "resolve" then Ok () else Error $"unknown command '%s{command}'"
 
     match token, repo, path, gitRef, level, pause, commandCheck with

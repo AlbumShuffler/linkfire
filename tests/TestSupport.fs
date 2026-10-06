@@ -26,6 +26,19 @@ let linkEntry (number: int) (title: string) (url: string) : string =
 let pagesFetch (pages: string list) : CatalogueFetch =
     fun index -> Task.FromResult(Ok (if index < pages.Length then List.item index pages else emptyPage))
 
+/// Fails the test if a run calls YouTube where the test expects no lookup.
+let noYouTube : YouTubeMusicLookup =
+    { BrowseIdOf = fun _ _ -> failwith "YouTube must not be called in this test" }
+
+/// Answers from a function of (episode number, album list id) and records every call.
+let youtubeFake (answer: int -> string -> Result<string option, ResolveError>) : YouTubeMusicLookup * ResizeArray<int * string> =
+    let calls = ResizeArray<int * string>()
+    let lookup : YouTubeMusicLookup =
+        { BrowseIdOf = fun number listId ->
+            calls.Add((number, listId))
+            Task.FromResult(answer number listId) }
+    lookup, calls
+
 let failingFetch : CatalogueFetch =
     fun _ -> Task.FromResult(Error "network down")
 
@@ -65,4 +78,5 @@ let stored (number: int) (title: string) (linkfireUrl: string option) (lastCheck
       AppleMusicUrl = None
       AmazonMusicUrl = None
       DeezerUrl = None
+      YoutubeMusicUrl = None; YoutubeListId = None
       LastChecked = lastChecked }

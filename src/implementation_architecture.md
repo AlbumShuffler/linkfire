@@ -83,6 +83,8 @@ type Record = {
     AppleMusicUrl  : string option
     AmazonMusicUrl : string option
     DeezerUrl      : string option
+    YoutubeMusicUrl : string option         // browse form only: https://music.youtube.com/browse/MPREb_... (ADR-43, ADR-51)
+    YoutubeListId  : string option          // OLAK5uy_... the browse URL was derived from; null when YoutubeMusicUrl is null or direct browse (ADR-55)
     LastChecked    : DateTimeOffset option  // meaningful only when LinkfireUrl is Some; always None otherwise
 }
 
@@ -93,7 +95,7 @@ type CandidateRecord = { ... }   // exactly as in Model.fs today
 Invariants (checked by `Core.Validation` for candidates, by `Core.RecordCodec.decode` for stored records):
 - `Number` unique within a set; `Number > 0`.
 - `Title`, `Description` non-blank.
-- Every URL is an absolute `http`/`https` URI.
+- Every URL is an absolute `https` URI (ADR-41). `YoutubeMusicUrl`, when set, is the browse form only (ADR-51). `YoutubeListId` is stored with it and is the reuse key (ADR-55).
 - Candidate: exactly one of {`LinkfireUrl` set, at least one provider URL set}.
 - Record: `LinkfireUrl = None` ⇒ `LastChecked = None`.
 
@@ -153,9 +155,14 @@ type ResolveError =
     | ClientError of status: int     // other 4xx
     | Extraction of string           // page loaded but no services / no usable links
     | BrowserUnavailable of string   // Playwright could not launch; infrastructure, not a record problem
+    | YouTubeUnresolved of detail: string   // YouTube playlist page changed: no single browse ID, or not the album asked for (ADR-47)
 
 type LinkfireResolver = {
     Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL -> provider links
+}
+
+type YouTubeMusicLookup = {
+    BrowseIdOf : int -> string -> Task<Result<string option, ResolveError>>   // episode number, album list id (OLAK5uy_...) -> browse id (MPREb_...); None on 404
 }
 
 type Level = Debug | Info | Warning
@@ -164,8 +171,8 @@ type Logger = { Emit : Level -> string -> (string * LogValue) list -> unit }   /
 
 type Clock = { UtcNow : unit -> DateTimeOffset }
 
-type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; Clock : Clock; Log : Logger }
-type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; Clock : Clock; Log : Logger }
+type DiscoverPorts = { FetchPage : CatalogueFetch; Store : GitHubStore; YouTube : YouTubeMusicLookup; Clock : Clock; Log : Logger }
+type ResolvePorts  = { Store : GitHubStore; Resolver : LinkfireResolver; YouTube : YouTubeMusicLookup; Clock : Clock; Log : Logger }
 ```
 
 Notes:
@@ -197,7 +204,7 @@ No configuration files. All runtime settings come from environment variables, pa
 | `GITHUB_PATH` | no | `data/records.json` | both | |
 | `GITHUB_REF` | no | `main` | both | branch for read and write |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug` |
-| `LINKFIRE_PAUSE_MS` | no | `60000` | resolve | pause before each Linkfire navigation except the first (carried over from the port) |
+| `LINKFIRE_PAUSE_MS` | no | `60000` | resolve, discover | shared pacer: pause before each external request except the first of the run (each Linkfire navigation; each YouTube Music playlist fetch). For `discover` only YouTube fetches are paced. An invalid value is an error for both commands (ADR-49, ADR-54) |
 
 Config errors are collected and returned as `Error [...]`; `Program` maps them to exit 1 before any effect runs.
 
@@ -293,8 +300,9 @@ Rule for exit 2: only when the partial commit **succeeded**. If the partial writ
 | # | Stage | Input | Output | Failure → outcome | Store touched? |
 |---|-------|-------|--------|-------------------|----------------|
 | D1 | Crawl | `FetchPage` | `CandidateRecord list` | any fetch/parse/duplicate error → `InfraFailure` (all errors joined) | no |
-| D2 | Validate | candidates | validated candidates | `Core.Validation` errors, incl. **empty list** → `InfraFailure` | no |
+| D2 | Validate | candidates | validated candidates | `Core.Validation` errors, incl. **empty list** → `InfraFailure`. The empty list is refused before D3 (no read); the rest of validation runs after D3a, so the browse-form check sees derived values | no |
 | D3 | Read | `Store.Read` | `Snapshot` | `NotFound`, `Unauthorized`, `Network`, `Malformed` → `InfraFailure` | read only |
+| D3a | YouTube derive | candidates + stored records | candidates with browse URL or none | YouTube error → `InfraFailure` (ADR-53) | no |
 | D4 | Reconcile | records + candidates | `Reconciliation` (pure) | — | no |
 | D5 | Decide | `Cases` | write or skip | all cases except `Unchanged` are zero → `CleanNoOp` (no write) `[Proposed]` | no |
 | D6 | Write | records, `BaseSha`, message | commit SHA | `ShaConflict` etc. → `InfraFailure`; nothing changed | write |
@@ -315,13 +323,14 @@ Rule for exit 2: only when the partial commit **succeeded**. If the partial writ
 |---|-------|-------|--------|-------------------|
 | R1 | Read | `Store.Read` | `Snapshot` | as D3 → `InfraFailure` |
 | R2 | Queue (pure) | records | `Core.Resolution.queue`: Linkfire-sourced only, `LastChecked` nulls first, then ascending, ties by `Number` | empty → `CleanNoOp` (browser never launched) |
-| R3 | Resolve loop | queue | `resolved: Record list` (in queue order), stop reason | per record: `Ok links` → `Core.Resolution.applyResolved (clock.UtcNow()) record links`, log `record.ok` or `record.retain`. `Error BrowserUnavailable` → `InfraFailure`. Any other `Error` → log `record.fail` and `run.stop`, stop the loop. |
+| R3 | Resolve loop | queue | `resolved: Record list` (in queue order), stop reason | per record: `Ok links` → YouTube step (`Pipelines.YouTubeStep.derive`), then `Core.Resolution.applyResolved (clock.UtcNow()) record links`, log `record.ok` or `record.retain`. `Error BrowserUnavailable` → `InfraFailure`. Any other `Error` (Linkfire or YouTube) → log `record.fail` with `stage` and `run.stop`, stop the loop. |
 | R4 | Merge (pure) | original records + resolved | records in original order | — |
 | R5 | Decide | count of resolved, stopped? | | resolved = 0 and stopped → `StoppedFirst` (no write) |
 | R6 | Write | records, `BaseSha`, message `resolution: N resolved, M retained` | commit SHA | `ShaConflict` etc. → `InfraFailure`; nothing written |
 | R7 | Return | | `Pushed` if not stopped, `StoppedPushed` if stopped after ≥1 success | — |
 
 - Stop on every `ResolveError` (spec §4.1 step 5: block, timeout, 4xx, 5xx, comparable failure). `[Accepted]`
+- YouTube step after a successful Linkfire call (ADR-47, ADR-48, ADR-53): normalise the raw YouTube link, reuse a stored browse URL without a request when its `youtube_list_id` equals the current list id (ADR-55), or call `YouTube.BrowseIdOf`. A YouTube error stops the run with the record unresolved; `record.fail` carries `stage = youtube`.
 - Null-preservation: a field extracted as `None` keeps its existing non-null value. A record with any kept field is `Retained`; it still gets `LastChecked = now`. `[Accepted]` (spec §4.2)
 - `LastChecked` is set per record at the moment it resolved, using the injected clock. `[Proposed]`
 - A record that is not resolved in this run keeps its exact previous values. `[Accepted]`
@@ -377,11 +386,17 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 | `discovery.diff` | info | discover | one int per `MergeCase` |
 | `discover.delete` | info | discover | `numbers` (comma-joined deleted Numbers); emitted only when something was deleted |
 | `resolve.queue` | info | resolve | `count` |
-| `resolve.navigate` | debug | resolve | `number`, `url`, `elapsed_ms`, `status` (int or null) |
+| `resolve.navigate` | debug | resolve | `number`, `target` (`linkfire`), `url`, `elapsed_ms`, `status` (int or null) |
+| `youtube.lookup` | debug | resolve, discover | `number`, `elapsed_ms`, `status` (int or null). Never the page body |
+| `record.youtube_skip` | info | resolve | `number`, `reason` = `unsupported_form` (a YouTube link that is neither a browse nor an album playlist link) |
+| `record.youtube_unresolved` | warning | resolve | `number`, `reason` = `not_found` (YouTube answered 404; the field stays null, the run continues). The third consecutive 404 is not logged here: it stops the run as `record.fail` (`kind` `youtube_unresolved`) |
+| `discover.youtube_skip` | info | discover | `number`, `reason` = `unsupported_form` |
+| `discover.youtube_unresolved` | warning | discover | `number`, `reason` = `not_found` |
+| `discover.youtube_fail` | warning | discover | `number`, `kind`, `status` (int or null), `detail` (string or null). Followed by `InfraFailure` |
 | `resolve.progress` | info | resolve | `done`, `total` (after each resolved record) |
 | `record.ok` | info | resolve | `number`, `url`, `fields` (resolved field names), `elapsed_ms` |
 | `record.retain` | info | resolve | `number`, `url`, `kept` (field names) |
-| `record.fail` | warning | resolve | `number`, `url`, `kind`, `status` (int or null), `detail` (string or null), `elapsed_ms` |
+| `record.fail` | warning | resolve | `number`, `url`, `stage` (`linkfire` or `youtube`), `kind`, `status` (int or null), `detail` (string or null), `elapsed_ms` |
 | `run.stop` | warning | resolve | `reason` |
 | `github.request` | debug | both | `method`, `path` (no query string), `status` (int or null), `elapsed_ms` |
 | `push.ok` | info | both | `commit`, `message` |
@@ -411,6 +426,17 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 Classification in adapters:
 - GitHub: 404 → `NotFound`; 401/403 → `Unauthorized`; 409 on PUT → `ShaConflict`; `Malformed` for bad base64, bad JSON, or invariant failures; other failures → `Network` with status code only.
 - Linkfire: status 401/403/429 → `Blocked`; 5xx → `ServerError`; other 4xx → `ClientError`; any failure during goto, wait for selector or content read (timeouts and other Playwright errors alike) → `Timeout` with `detail`; no items → `Extraction`; Playwright launch failure → `BrowserUnavailable`.
+- YouTube Music (ADR-47, ADR-53), one GET of `https://music.youtube.com/playlist?list={listId}`, timeout 30 s, no cookies:
+
+| Condition | Result | Run |
+|-----------|--------|-----|
+| 2xx, page has exactly one canonical link for the album and exactly one `MPREb_` browse ID | `Ok (Some browseId)` | continue |
+| 2xx, page changed: no browse ID, several browse IDs, canonical link missing or for another album, or body larger than 5 MB (`maxBodyBytes`) | `YouTubeUnresolved detail` | stop (exit 2 or 3, or 1 in Discover) |
+| 404 | `Ok None` | continue; field null; `record.youtube_unresolved` (`not_found`); the third consecutive 404 in a run stops (ADR-47) |
+| 401, 403, 429 | `Blocked status` | stop |
+| 5xx | `ServerError status` | stop |
+| other 4xx | `ClientError status` | stop |
+| other status, timeout, transport failure | `YouTubeUnresolved` (unexpected status) or `Timeout` (exception type in `detail`) | stop |
 
 ---
 
@@ -481,6 +507,22 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-38 | `DiscoverPorts` gains a `Clock`, used only for `elapsed_ms` in `catalogue.page`. `Reconciliation` carries per-number decisions for the debug `discover.reconcile` event. Reconciliation results unchanged | Proposed | refines §4 note; logging brief |
 | ADR-39 | Blacklisted catalogue titles (two entries) excluded by exact trimmed title; reasons: site data error; keyed by title in code | Accepted | user decision |
 | ADR-40 | Chromium is installed at runtime by `Microsoft.Playwright.Program.Main(["install"; "chromium"])` on first browser use (once per `Session`, before launch). A non-zero exit code or exception yields `BrowserUnavailable` with the reason in `detail`; the exit code is logged, the installer output is not | Accepted | user decision; supersedes ADR-28 |
+| ADR-41 | Stored URLs are https only (user decision) | Accepted | `http` rejected by `Core.Validation` and `Core.RecordCodec`; `Core.Providers` drops http provider links |
+| ADR-42 | New nullable provider field `youtube_music_url`, same sourced-state rules as the other provider fields | Accepted | youtube_music_design D1 |
+| ADR-43 | Stored YouTube URL is the browse form `https://music.youtube.com/browse/MPREb_...` | Accepted | youtube_music_design D2 |
+| ADR-44 | YouTube host is `music.youtube.com` only, exact https; `youtube.com` and `www.youtube.com` are not providers | Proposed | youtube_music_design §2.1 |
+| ADR-45 | Playlist conversion: `/playlist` path, single `list` value with `OLAK5uy_` shape; any other form dropped, never stored | Proposed | youtube_music_design §2.2 |
+| ADR-46 | Browse ID: pure parser `Catalogue.YouTubeMusicPage.browseIdOf` returning `Result`; canonical link must name the album; exactly one distinct `MPREb_` token; checked on one saved page only | Proposed | youtube_music_design §2.3 |
+| ADR-47 | YouTube failures: 401/403/429, 5xx, other 4xx, timeouts and changed pages stop the run; a 404 leaves the field null with a warning, and three consecutive 404s in one run stop it as `YouTubeUnresolved` (`NotFoundStopThreshold` = 3, reset by any found page; a non-404 error is not counted). Amended by OQ-Y2: "no browse ID" is `YouTubeUnresolved` (stop), not a warning | Accepted | youtube_music_design §6.2; OQ-Y2 |
+| ADR-48 | A stored non-null YouTube value is reused without a request only while its `youtube_list_id` equals the current list id (ADR-55); otherwise it is looked up again | Proposed | youtube_music_design §6.1 |
+| ADR-49 | One shared pacer (`Adapters.Pacer`) for Linkfire and YouTube requests; first request of the run unpaced; YouTube fetches paced like Linkfire (OQ-Y3) | Accepted | youtube_music_design §6.3; OQ-Y3 |
+| ADR-50 | Discover derives YouTube links like Resolve (amended by OQ-Y4: the catalogue does give playlist-form links). Supersedes the design's "Discover never fetches YouTube" and "drop at classification" | Accepted | OQ-Y4; see ADR-53 |
+| ADR-51 | Codec and validation require the canonical browse form for `youtube_music_url` (no query, no fragment) | Accepted | youtube_music_design §3.3; OQ-Y5 |
+| ADR-52 | Stored browse URL is canonical: scheme, host and path only, query dropped | Accepted | youtube_music_design §2.2; OQ-Y1 |
+| ADR-53 | Port `YouTubeMusicLookup.BrowseIdOf` takes the episode number (as `LinkfireResolver` does) for the `youtube.lookup` log. One derivation path `Pipelines.YouTubeStep.derive` for Resolve and Discover. Discover runs the derivation after Read and before validation, and stops with no write on a YouTube error. Adds `ResolveError.YouTubeUnresolved` (`kind` `youtube_unresolved`) and `Outcome.youtubeErrorText` | Proposed | design §6.4, §5; OQ-Y2, OQ-Y4 |
+| ADR-54 | `LINKFIRE_PAUSE_MS` is read and validated for `discover` and `resolve` alike (used by the shared pacer). An invalid value is an error for both: no silent fallback | Accepted | §5.1; supersedes the "resolve only" validation and the earlier fallback for `discover` |
+| ADR-55 | Stored `youtube_list_id` (nullable, `OLAK5uy_...`) is written with `youtube_music_url`. A stored browse URL is reused without a request only when its list id equals the current album list id; otherwise the browse ID is looked up again. A 404 for a changed list id clears the stored pair (no null-preservation) | Accepted | youtube_music_design §3.2, §6.1; M1 review |
+| ADR-56 | Classification prefers an album-form YouTube link (browse or album playlist) over other `music.youtube.com` links; the first YouTube link is kept only when none is album-form | Accepted | youtube_music_design §3.1; m3 review |
 
 ---
 
@@ -493,6 +535,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | OQ-3 | Superseded: the napster and amazon.de ignore list is removed; provider hosts are exact (ADR-31). | — | None. |
 | OQ-4 | Resolved: the saved Linkfire page is at `/tmp/tkk_lnk.html`. The implementer copies it to `tests/fixtures/linkfire/`. | — | None. |
 | OQ-5 | Resolved: the catalogue retry is removed (ADR-22). Retries may return in a later version. | — | None. |
+| OQ-Y1 to OQ-Y5 | YouTube Music (`youtube_music_design.md` §10). Answers: Y1 query dropped (ADR-52); Y2 changed page is an error that stops the run (ADR-47, ADR-53); Y3 shared pacer, one extra pause per fetch (ADR-49); Y4 yes, playlist links are derived in Discover too (ADR-50); Y5 codec and validation enforce the browse form (ADR-51). | — | Resolved |
 
 ---
 

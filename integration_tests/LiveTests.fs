@@ -27,7 +27,7 @@ let private silentLogger : Logger = { Emit = fun _ _ _ -> () }
 
 let private resolveOnce (number: int) (url: string) : Task<Result<ProviderLinks, ResolveError>> =
     task {
-        let session = Adapters.LinkfireBrowser.create 0 silentLogger
+        let session = Adapters.LinkfireBrowser.create (Adapters.Pacer.create 0) silentLogger
         let! attempt =
             task {
                 try
@@ -56,7 +56,7 @@ let ``tkkg catalogue crawl returns a structurally valid catalogue`` () : Task =
                     [ if String.IsNullOrWhiteSpace e.Title then $"entry %i{e.Number}: blank title"
                       if String.IsNullOrWhiteSpace e.Description then $"entry %i{e.Number}: blank description"
                       if e.Number < 1 || e.Number > 9999 then $"entry %i{e.Number}: number outside 1..9999"
-                      if e.LinkfireUrl.IsNone && e.SpotifyUrl.IsNone && e.AppleMusicUrl.IsNone && e.AmazonMusicUrl.IsNone && e.DeezerUrl.IsNone then
+                      if e.LinkfireUrl.IsNone && e.SpotifyUrl.IsNone && e.AppleMusicUrl.IsNone && e.AmazonMusicUrl.IsNone && e.DeezerUrl.IsNone && e.YoutubeMusicUrl.IsNone then
                           $"entry %i{e.Number}: no Linkfire or provider link" ])
             Assert.True(violations.IsEmpty, String.concat "; " violations)
     }

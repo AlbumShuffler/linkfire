@@ -19,6 +19,8 @@ type RecordDto = {
     [<JsonPropertyName "apple_music_url">] AppleMusicUrl: string
     [<JsonPropertyName "amazon_music_url">] AmazonMusicUrl: string
     [<JsonPropertyName "deezer_url">] DeezerUrl: string
+    [<JsonPropertyName "youtube_music_url">] YoutubeMusicUrl: string
+    [<JsonPropertyName "youtube_list_id">] YoutubeListId: string
     [<JsonPropertyName "last_checked">] LastChecked: string
 }
 
@@ -39,6 +41,8 @@ let private toDto (r: Record) : RecordDto =
       AppleMusicUrl = Option.toObj r.AppleMusicUrl
       AmazonMusicUrl = Option.toObj r.AmazonMusicUrl
       DeezerUrl = Option.toObj r.DeezerUrl
+      YoutubeMusicUrl = Option.toObj r.YoutubeMusicUrl
+      YoutubeListId = Option.toObj r.YoutubeListId
       LastChecked = r.LastChecked |> Option.map formatTimestamp |> Option.toObj }
 
 let private parseTimestamp (text: string) : DateTimeOffset option =
@@ -55,7 +59,10 @@ let private recordErrors (index: int) (dto: RecordDto) : string list * Record op
           if String.IsNullOrWhiteSpace dto.Title then $"%s{label}: title is blank"
           if String.IsNullOrWhiteSpace dto.Description then $"%s{label}: description is blank"
           for (name, url) in [ "linkfire_url", dto.LinkfireUrl; "spotify_url", dto.SpotifyUrl; "apple_music_url", dto.AppleMusicUrl; "amazon_music_url", dto.AmazonMusicUrl; "deezer_url", dto.DeezerUrl ] do
-              if not (isNull url) && not (Core.Validation.isHttpUrl url) then $"%s{label}: %s{name} is not an absolute http(s) URL" ]
+              if not (isNull url) && not (Core.Validation.isHttpsUrl url) then $"%s{label}: %s{name} is not an absolute https URL"
+          if not (isNull dto.YoutubeMusicUrl) && not (Core.YouTubeMusic.isBrowseUrl dto.YoutubeMusicUrl) then $"%s{label}: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_..."
+          if not (isNull dto.YoutubeListId) && not (Core.YouTubeMusic.isAlbumListId dto.YoutubeListId) then $"%s{label}: youtube_list_id must be an album list id OLAK5uy_..."
+          if not (isNull dto.YoutubeListId) && isNull dto.YoutubeMusicUrl then $"%s{label}: youtube_list_id is set without youtube_music_url" ]
     let lastChecked = Option.ofObj dto.LastChecked |> Option.map parseTimestamp
     let timestampErrors =
         match lastChecked with
@@ -73,12 +80,14 @@ let private recordErrors (index: int) (dto: RecordDto) : string list * Record op
               AppleMusicUrl = optionalUrl dto.AppleMusicUrl
               AmazonMusicUrl = optionalUrl dto.AmazonMusicUrl
               DeezerUrl = optionalUrl dto.DeezerUrl
+              YoutubeMusicUrl = optionalUrl dto.YoutubeMusicUrl
+              YoutubeListId = Option.ofObj dto.YoutubeListId
               LastChecked = lastChecked |> Option.flatten }
         [], Some record
     | errors -> errors, None
 
 let private requiredKeys =
-    [ "number"; "title"; "description"; "linkfire_url"; "spotify_url"; "apple_music_url"; "amazon_music_url"; "deezer_url"; "last_checked" ]
+    [ "number"; "title"; "description"; "linkfire_url"; "spotify_url"; "apple_music_url"; "amazon_music_url"; "deezer_url"; "youtube_music_url"; "youtube_list_id"; "last_checked" ]
 
 /// A stored record must carry every key, nullable ones included as explicit null. Non-object elements are left to deserialisation.
 let private missingKeys (index: int) (element: JsonElement) : string list =

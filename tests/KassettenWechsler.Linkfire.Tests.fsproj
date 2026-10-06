@@ -11,6 +11,8 @@
     <Compile Include="TkkgPageTests.fs" />
     <Compile Include="LinkfireExtractionTests.fs" />
     <Compile Include="ProvidersTests.fs" />
+    <Compile Include="YouTubeMusicTests.fs" />
+    <Compile Include="YouTubeMusicPageTests.fs" />
     <Compile Include="ValidationTests.fs" />
     <Compile Include="RecordCodecTests.fs" />
     <Compile Include="ReconcileTests.fs" />
@@ -23,6 +25,7 @@
     <Compile Include="DiscoverPipelineTests.fs" />
     <Compile Include="ResolvePipelineTests.fs" />
     <Compile Include="LinkfireBrowserTests.fs" />
+    <Compile Include="YouTubeMusicHttpTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
