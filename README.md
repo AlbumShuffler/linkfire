@@ -71,6 +71,29 @@ dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- resolve
 
 Or run a published binary with the same arguments. Any other argument prints a usage line and exits with code 1.
 
+### Docker
+
+Build the image from the repository root:
+
+```
+docker build -t kassettenwechsler-linkfire .
+```
+
+Run either command, passing the configuration as environment variables:
+
+```
+docker run --rm -e GITHUB_TOKEN=github_pat_... -e GITHUB_REPO=yourname/linkfire-data kassettenwechsler-linkfire discover
+docker run --rm -e GITHUB_TOKEN=github_pat_... -e GITHUB_REPO=yourname/linkfire-data kassettenwechsler-linkfire resolve
+```
+
+The container runs as a non-root user. Chromium is downloaded on the first `resolve` run into `/ms-playwright`. To avoid downloading it again for every run, mount a volume there:
+
+```
+docker run --rm -v linkfire-browsers:/ms-playwright -e GITHUB_TOKEN=... -e GITHUB_REPO=... kassettenwechsler-linkfire resolve
+```
+
+The image is built on the .NET SDK image, so it is large. The Dockerfile installs Chromium's system libraries with a hardcoded `apt-get` list; check it if Playwright is upgraded.
+
 ### First run
 
 Point `GITHUB_REPO` at a throwaway repository first. `discover` deletes any stored record that is no longer in the catalogue, and the git history is the only undo. Check the resulting commit before switching to the real repository.
