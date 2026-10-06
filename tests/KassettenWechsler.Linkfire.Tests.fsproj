@@ -22,6 +22,7 @@
     <Compile Include="TestSupport.fs" />
     <Compile Include="DiscoverPipelineTests.fs" />
     <Compile Include="ResolvePipelineTests.fs" />
+    <Compile Include="LinkfireBrowserTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -12,7 +12,7 @@ The binary has two commands, each meant to be run by an external scheduler:
 ## Requirements
 
 - .NET 10 SDK to build, or a published build of the binary to run.
-- Chromium for Playwright, needed by `resolve` only (see setup).
+- No separate Chromium install. `resolve` installs Chromium for Playwright on first use, which needs network access to the Playwright download servers.
 - A private GitHub repository and a fine-grained personal access token for it.
 
 ## Setup
@@ -33,22 +33,13 @@ The app never creates this file. If it is missing, both commands fail with exit 
 
 Keep the token out of the repository and out of shell history. Pass it through the environment, for example from a file that only your scheduler can read.
 
-### 3. Install the Chromium browser (for `resolve`)
-
-The app does not install the browser at runtime. Install it once per machine. One documented option is:
-
-```
-dotnet tool install --global Microsoft.Playwright.CLI
-playwright install chromium
-```
-
-This follows Playwright's .NET documentation and has not been verified for this project.
-
-### 4. Build
+### 3. Build
 
 ```
 dotnet build KassettenWechsler.Linkfire.slnx
 ```
+
+The browser is not installed by hand. On first use, `resolve` downloads Chromium for Playwright, so the first run needs network access to the Playwright download servers. If that download fails, `resolve` stops and the log shows the outcome as `browser_unavailable`, with the reason in the detail.
 
 ## Configuration
 
@@ -108,6 +99,7 @@ Useful events:
 | `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
 | `discover.delete` | Numbers of the records `discover` removed (only when something was removed). |
 | `discover.validate.fail` | Catalogue entries rejected before any write. |
+| `discover.skip` | A catalogue entry excluded by the title blacklist, with its `number` and `title`. |
 | `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
 | `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
 | `resolve.progress` | `done` and `total` after each resolved record. |

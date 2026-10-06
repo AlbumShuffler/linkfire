@@ -370,6 +370,7 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 | `catalogue.page` | debug | discover | `page` (index), `url`, `entries` (count), `errors` (count), `elapsed_ms` |
 | `discover.crawl.ok` | info | discover | `entries` (count) |
 | `discover.crawl.fail` | warning | discover | `errors` (count), `messages` (error strings joined with "; ") |
+| `discover.skip` | info | discover | `number` (int or null), `title` (blacklisted catalogue entry, ADR-39) |
 | `discover.entry` | debug | discover | `number`, `title` |
 | `discover.validate.fail` | warning | discover | `errors` (list of strings) |
 | `discover.reconcile` | debug | discover | `number`, `case` (one per number, `MergeCase` name in snake_case) |
@@ -467,7 +468,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-25 | JSON file: top-level array; snake_case keys; all keys always written; `null` explicit; 2-space indent; LF; trailing newline; `last_checked` as `yyyy-MM-ddTHH:mm:ssZ` | Proposed | spec §3.4 |
 | ADR-26 | Timeouts: HTTP 30 s; Playwright navigation and item wait 30 s | Proposed | |
 | ADR-27 | Usage error exits 1 | Proposed | |
-| ADR-28 | Playwright browser binaries are installed at deploy time, not by the app (the port ran `install` on every start) | Proposed | |
+| ADR-28 | Playwright browser binaries are installed at deploy time, not by the app (the port ran `install` on every start) | Superseded | Chromium is installed at runtime by Microsoft.Playwright.Program.Main([|"install"; "chromium"|]) on first browser use (user decision) |
 | ADR-29 | Provider ignore list (`napster`, `www.amazon.de`) applies to catalogue links; applied to Linkfire links too | Superseded by ADR-31 | the ignore list is removed; those hosts are simply not providers |
 | ADR-30 | GitHub access uses plain `HttpClient` against the REST Contents API; no GitHub client NuGet package | Accepted | user decision |
 | ADR-31 | Providers are exactly Spotify (`open.spotify.com`), Apple Music (`music.apple.com`, `geo.music.apple.com`, `geo.itunes.apple.com`), Amazon Music (`music.amazon.com`, `music.amazon.de`) and Deezer (`www.deezer.com`). A URL matches only by exact https host, never by string prefix. No ignore list. Applies to catalogue and Linkfire links alike | Accepted | user decision; supersedes ADR-29 |
@@ -478,6 +479,8 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-36 | Real-browser smoke test of `LinkfireBrowser` is postponed; not attempted | Accepted | user decision |
 | ADR-37 | Browser failures keep the category `Timeout`, and `Timeout` carries a `detail` string (stage, exception type, message). `LinkfireResolver.Resolve` takes the episode number as well as the URL so the adapter can log `resolve.navigate` with it. Logs only; no change to outcomes or exit codes | Proposed | refines ADR-35; logging brief |
 | ADR-38 | `DiscoverPorts` gains a `Clock`, used only for `elapsed_ms` in `catalogue.page`. `Reconciliation` carries per-number decisions for the debug `discover.reconcile` event. Reconciliation results unchanged | Proposed | refines §4 note; logging brief |
+| ADR-39 | Blacklisted catalogue titles (two entries) excluded by exact trimmed title; reasons: site data error; keyed by title in code | Accepted | user decision |
+| ADR-40 | Chromium is installed at runtime by `Microsoft.Playwright.Program.Main(["install"; "chromium"])` on first browser use (once per `Session`, before launch). A non-zero exit code or exception yields `BrowserUnavailable` with the reason in `detail`; the exit code is logged, the installer output is not | Accepted | user decision; supersedes ADR-28 |
 
 ---
 

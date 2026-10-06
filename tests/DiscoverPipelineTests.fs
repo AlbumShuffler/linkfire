@@ -165,3 +165,22 @@ let ``per-page and per-number debug events are emitted`` () =
     debugEvents |> List.filter (fun e -> e.Event = "discover.reconcile") |> List.map _.Fields |> should equal [ [ "number", I 241; "case", S "inserted" ] ]
     events () |> List.filter (fun e -> e.Event = "discover.delete") |> should be Empty
 
+[<Fact>]
+let ``blacklisted catalogue entries are logged as discover.skip and the rest is written`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-7")
+    let page =
+        pageHtml [ linkEntry 236 "Schatten aus der Unterwelt – das Live-Album " "https://linkfire.com/live"
+                   linkEntry 236 "Schatten aus der Unterwelt" "https://linkfire.com/regular"
+                   linkEntry 239 "Die Weihnachtsgeiseln " "https://linkfire.com/xmas"
+                   linkEntry 239 "Vollgas ins Verderben" "https://linkfire.com/vollgas" ]
+
+    let outcome, events = run (pagesFetch [ page ]) store
+
+    outcome |> should equal (Pushed "commit-7")
+    let skips = events () |> List.filter (fun e -> e.Event = "discover.skip")
+    skips |> List.map _.Lvl |> should equal [ Info; Info ]
+    skips |> List.map _.Fields |> should equal [ [ "number", I 236; "title", S "Schatten aus der Unterwelt – das Live-Album" ]
+                                                 [ "number", I 239; "title", S "Die Weihnachtsgeiseln" ] ]
+    let write = store.Writes () |> List.exactlyOne
+    write.Records |> List.map (fun r -> r.Number, r.Title) |> should equal [ 236, "Schatten aus der Unterwelt"; 239, "Vollgas ins Verderben" ]
+

@@ -138,3 +138,70 @@ let ``crawlObserved reports every attempted page in order, including the stop pa
     reports |> List.ofSeq |> List.map (fun r -> r.Page, r.Entries, r.Errors) |> should equal [ 0, 1, 0; 1, 0, 0 ]
     reports.[0].Url |> should equal "https://www.tkkg.de/produkte/hoerspiele?page=0"
 
+let private titledEntry (number: string) (title: string) (href: string) =
+    $"""<div id="detail{number}"><h3>{title}</h3><h4>Folge {number}: Test</h4><h5>Inhalt</h5><p>Beschreibung {number}</p><a href="{href}"><span>Jetzt anhören</span></a></div>"""
+
+[<Fact>]
+let ``blacklisted live album with trailing space is skipped and the regular episode 236 is kept`` () =
+    let page =
+        parsePage (pageOf [ titledEntry "236" "Schatten aus der Unterwelt – das Live-Album " "https://linkfire.com/live"
+                            titledEntry "236" "Schatten aus der Unterwelt" "https://linkfire.com/regular" ])
+
+    page.Errors |> should be Empty
+    page.Entries |> List.map (fun e -> e.Number, e.Title) |> should equal [ 236, "Schatten aus der Unterwelt" ]
+    page.Skipped |> should equal [ { Number = Some 236; Title = "Schatten aus der Unterwelt – das Live-Album" } ]
+
+[<Fact>]
+let ``blacklisted Weihnachtsgeiseln is skipped and Vollgas ins Verderben 239 passes the crawl without a duplicate error`` () =
+    let page =
+        pageOf [ titledEntry "239" "Die Weihnachtsgeiseln " "https://linkfire.com/xmas"
+                 titledEntry "239" "Vollgas ins Verderben" "https://linkfire.com/vollgas" ]
+    let fetch (index: int) = Task.FromResult(Ok (if index = 0 then page else emptyPage))
+
+    let parsed = parsePage page
+    parsed.Errors |> should be Empty
+    parsed.Entries |> List.map (fun e -> e.Number, e.Title) |> should equal [ 239, "Vollgas ins Verderben" ]
+    Expect.equal (Ok [ "Vollgas ins Verderben" ]) ((crawl fetch).Result |> Result.map (List.map (fun e -> e.Title)))
+
+[<Fact>]
+let ``blacklisted title is matched after trimming surrounding whitespace`` () =
+    let page = parsePage (pageOf [ titledEntry "239" "  Die Weihnachtsgeiseln  " "https://linkfire.com/xmas" ])
+
+    page.Entries |> should be Empty
+    page.Skipped |> should equal [ { Number = Some 239; Title = "Die Weihnachtsgeiseln" } ]
+
+[<Fact>]
+let ``title that merely contains a blacklisted title is not skipped`` () =
+    let page = parsePage (pageOf [ titledEntry "240" "Weihnachtsgeiseln 2" "https://linkfire.com/x2" ])
+
+    page.Skipped |> should be Empty
+    page.Entries |> List.map _.Number |> should equal [ 240 ]
+
+[<Fact>]
+let ``blacklist matching is case-sensitive`` () =
+    let page = parsePage (pageOf [ titledEntry "240" "die weihnachtsgeiseln" "https://linkfire.com/x3" ])
+
+    page.Skipped |> should be Empty
+    page.Entries |> List.map _.Number |> should equal [ 240 ]
+
+[<Fact>]
+let ``blacklisted entry with an unparseable number is skipped without an error`` () =
+    let entry = """<div id="detail9"><h3>Die Weihnachtsgeiseln </h3><h4>ohne Nummer</h4><h5>Inhalt</h5><p>Text</p></div>"""
+
+    let page = parsePage (pageOf [ entry ])
+
+    page.Errors |> should be Empty
+    page.Entries |> should be Empty
+    page.Skipped |> should equal [ { Number = None; Title = "Die Weihnachtsgeiseln" } ]
+
+[<Fact>]
+let ``crawl continues past a page whose only entries are skipped`` () =
+    let fetch (index: int) =
+        Task.FromResult(
+            match index with
+            | 0 -> Ok (pageOf [ titledEntry "239" "Die Weihnachtsgeiseln" "https://linkfire.com/xmas" ])
+            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | _ -> Ok emptyPage)
+
+    Expect.equal (Ok [ 241 ]) ((crawl fetch).Result |> Result.map (List.map _.Number))
+

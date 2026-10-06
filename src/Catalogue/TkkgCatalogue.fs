@@ -15,10 +15,19 @@ let private linkfireButtonXPath = ".//span[normalize-space(.)='Jetzt anhören']"
 let pageUrl (index: int) : string =
     $"https://www.tkkg.de/produkte/hoerspiele?page=%i{index}"
 
+type SkippedEntry = {
+    Number: int option
+    Title: string
+}
+
 type PageResult = {
     Entries: CandidateRecord list
+    Skipped: SkippedEntry list
     Errors: string list
 }
+
+// Site data is wrong for these two entries (a live recording carrying episode 236, a Christmas special carrying 239).
+let private blacklistedTitles = set [ "Schatten aus der Unterwelt – das Live-Album"; "Die Weihnachtsgeiseln" ]
 
 let private extractContent (page: string) : Result<string, string> =
     let startIndex = page.IndexOf startMarker
@@ -84,9 +93,16 @@ let private parseEntry (node: HtmlNode) : Result<CandidateRecord, string> =
                              CandidateRecord.AmazonMusicUrl = links.AmazonMusicUrl
                              CandidateRecord.DeezerUrl = links.DeezerUrl }))))
 
+let private skippedOf (node: HtmlNode) : SkippedEntry option =
+    match singleText ".//h3" node with
+    | Ok (Some title) when blacklistedTitles.Contains title ->
+        let number = singleText ".//h4" node |> Result.toOption |> Option.flatten |> Option.bind tryParseNumber
+        Some { Number = number; Title = title }
+    | _ -> None
+
 let parsePage (page: string) : PageResult =
     match extractContent page with
-    | Error e -> { Entries = []; Errors = [ e ] }
+    | Error e -> { Entries = []; Skipped = []; Errors = [ e ] }
     | Ok content ->
         let doc = HtmlDocument()
         doc.LoadHtml content
@@ -95,8 +111,9 @@ let parsePage (page: string) : PageResult =
             |> Option.ofObj
             |> Option.map List.ofSeq
             |> Option.defaultValue []
-        let results = nodes |> List.map parseEntry
+        let results = nodes |> List.filter (fun n -> (skippedOf n).IsNone) |> List.map parseEntry
         { Entries = results |> List.choose (function Ok e -> Some e | Error _ -> None)
+          Skipped = nodes |> List.choose skippedOf
           Errors = results |> List.choose (function Error e -> Some e | Ok _ -> None) }
 
 let private validate (entries: CandidateRecord list) (errors: string list) : Result<CandidateRecord list, string list> =
@@ -110,25 +127,25 @@ let private validate (entries: CandidateRecord list) (errors: string list) : Res
     | all -> Error all
 
 /// One attempted catalogue page. A failed download is reported as one error and no entries.
-type PageReport = { Page: int; Url: string; Entries: int; Errors: int }
+type PageReport = { Page: int; Url: string; Entries: int; Errors: int; Skipped: SkippedEntry list }
 
-/// Walks the catalogue pages in order. Stops at the first page without entries, or at a page whose entries
-/// were all seen already (the site repeating itself). Any fetch, parse or duplicate error fails the whole crawl.
+/// Walks the catalogue pages in order. Stops at the first page without entries or skipped entries, or at a page whose
+/// entries were all seen already (the site repeating itself). Any fetch, parse or duplicate error fails the whole crawl.
 /// `observe` is called once per attempted page, in order.
 let crawlObserved (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
     let rec step (index: int) (acc: CandidateRecord list) (errors: string list) =
         task {
             match! fetchPage index with
             | Error e ->
-                observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1 }
+                observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1; Skipped = [] }
                 return Error (errors @ [ $"page %i{index}: %s{e}" ])
             | Ok html ->
                 let page = parsePage html
-                observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length }
+                observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length; Skipped = page.Skipped }
                 let errors = errors @ (page.Errors |> List.map (fun e -> $"page %i{index}: %s{e}"))
                 let seen = acc |> List.map _.Number |> Set.ofList
                 let isRepeat = not page.Entries.IsEmpty && page.Entries |> List.forall (fun e -> seen.Contains e.Number)
-                if page.Entries.IsEmpty || isRepeat then return validate acc errors
+                if (page.Entries.IsEmpty && page.Skipped.IsEmpty) || isRepeat then return validate acc errors
                 else return! step (index + 1) (acc @ page.Entries) errors
         }
     step 0 [] []

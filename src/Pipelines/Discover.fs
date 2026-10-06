@@ -42,6 +42,9 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
             log Debug "catalogue.page"
                 [ "page", I page.Page; "url", S page.Url; "entries", I page.Entries
                   "errors", I page.Errors; "elapsed_ms", I elapsed ]
+            for skipped in page.Skipped do
+                log Info "discover.skip"
+                    [ "number", (match skipped.Number with Some n -> I n | None -> Null); "title", S skipped.Title ]
         match! Catalogue.TkkgCatalogue.crawlObserved observePage fetchTimed with
         | Error errors ->
             log Warning "discover.crawl.fail" [ "errors", I errors.Length; "messages", S (String.Join("; ", errors)) ]

@@ -30,9 +30,12 @@ let private attempt (stage: string) (operation: unit -> Task<'a>) : Task<Result<
         with ex -> return Error (stageFailure stage ex)
     }
 
+let private installChromium () : int =
+    Microsoft.Playwright.Program.Main([| "install"; "chromium" |])
+
 /// One browser per Resolve run, launched on first use, closed by DisposeAsync. Navigations after the first
-/// wait pauseMs. Playwright binaries are installed at deploy time, not here.
-type Session(pauseMs: int, logger: Logger) =
+/// wait pauseMs. Chromium is installed by `install` on first browser use, once per session (ADR-28 superseded).
+type Session(pauseMs: int, logger: Logger, install: unit -> int) =
     let mutable playwright : IPlaywright = null
     let mutable browser : IBrowser = null
     let mutable navigations = 0
@@ -42,11 +45,15 @@ type Session(pauseMs: int, logger: Logger) =
             if not (isNull browser) then return Ok browser
             else
                 try
-                    let! pw = Playwright.CreateAsync()
-                    playwright <- pw
-                    let! launched = pw.Chromium.LaunchAsync(BrowserTypeLaunchOptions(Headless = true))
-                    browser <- launched
-                    return Ok launched
+                    let! exitCode = Task.Run(fun () -> install ())
+                    logger.Emit Info "browser.install" [ "exit_code", I exitCode ]
+                    if exitCode <> 0 then return Error $"playwright install chromium exited with code %d{exitCode}"
+                    else
+                        let! pw = Playwright.CreateAsync()
+                        playwright <- pw
+                        let! launched = pw.Chromium.LaunchAsync(BrowserTypeLaunchOptions(Headless = true))
+                        browser <- launched
+                        return Ok launched
                 with ex -> return Error ex.Message
         }
 
@@ -106,4 +113,4 @@ type Session(pauseMs: int, logger: Logger) =
     interface IAsyncDisposable with
         member this.DisposeAsync() : ValueTask = ValueTask(this.CloseAsync())
 
-let create (pauseMs: int) (logger: Logger) : Session = new Session(pauseMs, logger)
+let create (pauseMs: int) (logger: Logger) : Session = new Session(pauseMs, logger, installChromium)
