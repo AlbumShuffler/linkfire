@@ -110,7 +110,7 @@ For every `number` seen in this week's scrape, compared against the previous rec
 | **New `number`** (not previously known) | Insert the new record. `last_checked = null` if it has a `linkfire_url`; otherwise `last_checked` stays `null` (not applicable). |
 | **Existing `number`, metadata changed** (title/description differ) | Update `title`/`description` in place. Does not affect `last_checked` or resolved links on its own. |
 | **Existing `number`, still Linkfire-sourced, `linkfire_url` unchanged** | Leave resolved provider links and `last_checked` untouched — nothing for Resolution to redo. |
-| **Existing `number`, still Linkfire-sourced, `linkfire_url` changed** | Clear all resolved provider-url fields (`spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url` → `null`) and reset `last_checked = null`. The record now sorts first for the next Resolution run. |
+| **Existing `number`, still Linkfire-sourced, `linkfire_url` changed** | Clear all resolved provider-url fields (`spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url` and `youtube_list_id` → `null`) and reset `last_checked = null`. The record now sorts first for the next Resolution run. |
 | **Existing `number`, switches from Linkfire-sourced to direct-sourced** (catalogue now gives direct links instead of a Linkfire link) | Adopt the new direct provider links as given. Clear `linkfire_url` to `null`. Reset `last_checked` to `null` (not applicable going forward). |
 | **Existing `number`, switches from direct-sourced to Linkfire-sourced** | Adopt the new `linkfire_url`. Clear all provider-url fields to `null` (they are stale/unrelated). Set `last_checked = null` so Resolution picks it up. |
 | **Existing `number`, direct-sourced, provider links changed** | Overwrite the provider-url fields with the freshly scraped values. |
@@ -121,11 +121,11 @@ For every `number` seen in this week's scrape, compared against the previous rec
 - One commit per run, containing the full merged record set.
 - Formatted for readable diffs (2-space indent, trailing newline).
 - Base-SHA-guarded write (same optimistic-concurrency rule as §6 below): on conflict, fail loudly, never overwrite blindly.
-- Suggested commit message: `discovery: N added, M updated, K removed`.
+- Commit message: `discovery: N added, M updated, K removed`. When records were deleted, a blank line and `removed: <numbers>` follow, the numbers ascending and separated by `, `.
 
-### 3.5 Open items
+### 3.5 Catalogue site
 
-- Exact selectors/pagination strategy for the catalogue site are not yet specified — to be filled in once the target site is confirmed in detail.
+The catalogue is tkkg.de. Its selectors, pagination (from page 1) and the blacklist of entries with wrong site data are in `implementation_architecture.md` §5.2, ADR-39, ADR-63 and ADR-64.
 
 ## 4. Process 2 — Resolution (hourly)
 
@@ -186,7 +186,7 @@ Exit codes:
 | `resolve` | 2 | Stopped on a failure after at least one success; partial results pushed. |
 | `resolve` | 3 | Stopped on the first record; nothing pushed. |
 
-## 7. Open questions
+## 7. Resolved questions
 
-- Should Discovery's commit message also note which `number`s were deleted, for auditability (vs. relying on the git diff itself)?
-- Should repeated SHA conflicts between the two processes be logged or alerted on, given they're expected to be rare but possible?
+- Discovery's commit message names the deleted `number`s (§3.4).
+- A SHA conflict is logged as `push.conflict` (warning) and ends the run with exit code 1. The processes keep no state between runs, so they do not count repeated conflicts; alerting on repeated failures belongs to the scheduler or the log pipeline.

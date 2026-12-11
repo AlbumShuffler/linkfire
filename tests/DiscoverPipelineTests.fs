@@ -111,7 +111,7 @@ let ``updates and deletions are counted in the commit message`` () =
 
     outcome |> should equal (Pushed "commit-2")
     let write = store.Writes () |> List.exactlyOne
-    write.Message |> should equal "discovery: 0 added, 1 updated, 1 removed"
+    write.Message |> should equal "discovery: 0 added, 1 updated, 1 removed\n\nremoved: 100"
     write.Records |> List.map _.Number |> should equal [ 241 ]
     write.Records.Head.LastChecked |> should equal (Some now)
 
@@ -158,6 +158,15 @@ let ``per-page and per-number debug events are emitted`` () =
     debugEvents |> List.filter (fun e -> e.Event = Log.Event.DiscoverEntry) |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 241; Log.Field.Title, S "Titel 241" ] ]
     debugEvents |> List.filter (fun e -> e.Event = Log.Event.DiscoverReconcile) |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 241; Log.Field.Case, S "inserted" ] ]
     events () |> List.filter (fun e -> e.Event = Log.Event.DiscoverDelete) |> should be Empty
+
+[<Fact>]
+let ``the commit message names every deleted number in ascending order`` () =
+    let store = fakeStore (Ok (snapshot [ stored 102 "Weg 2" None None; stored 100 "Weg" None None; existing241 ])) (ok "commit-10")
+
+    let _, _ = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
+
+    (store.Writes () |> List.exactlyOne).Message
+    |> should equal "discovery: 0 added, 0 updated, 2 removed\n\nremoved: 100, 102"
 
 [<Fact>]
 let ``blacklisted catalogue entries are logged as discover.skip and the rest is written`` () =

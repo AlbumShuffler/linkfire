@@ -51,8 +51,13 @@ type PageResult = {
     Errors: string list
 }
 
-// Site data is wrong for these two entries (a live recording carrying episode 236, a Christmas special carrying 239).
-let private blacklistedTitles = set [ "Schatten aus der Unterwelt – das Live-Album"; "Die Weihnachtsgeiseln" ]
+// Site data is wrong for these entries: each is a special listed under the number of a regular episode (ADR-39).
+let private blacklistedTitles =
+    set [ "Schatten aus der Unterwelt – das Live-Album"                // live recording, listed as 236
+          "Die Weihnachtsgeiseln"                                      // Christmas special, listed as 239
+          "Schreckliche Weihnacht überall (Adventskalender)"           // advent calendar, listed as 221
+          "Das Geheimnis um TKKG (Neuaufnahme)"                        // re-recording, listed as 209
+          "Adventskalender: Ein fast perfektes Weihnachtsmenü" ]       // advent calendar, listed as 208
 
 let private extractContent (page: string) : Result<string, string> =
     let startIndex = page.IndexOf startMarker

@@ -244,6 +244,20 @@ let ``blacklisted title is matched after trimming surrounding whitespace`` () =
     page.Skipped |> should equal [ { Number = Some 239; Title = "Die Weihnachtsgeiseln"; Reason = Blacklisted } ]
 
 [<Fact>]
+let ``the three specials listed under 221, 209 and 208 are skipped and the regular episodes are kept`` () =
+    let page =
+        parsePage (pageOf [ titledEntry "221" "Beim Raubzug helfen Ahnungslose" "https://linkfire.com/221"
+                            titledEntry "221" "Schreckliche Weihnacht überall (Adventskalender)" "https://linkfire.com/advent-221"
+                            titledEntry "209" "Drohbriefe von Unbekannt" "https://linkfire.com/209"
+                            titledEntry "209" "Das Geheimnis um TKKG (Neuaufnahme)" "https://linkfire.com/neu-209"
+                            titledEntry "208" "Geheimnis im Tresor" "https://linkfire.com/208"
+                            titledEntry "208" "Adventskalender: Ein fast perfektes Weihnachtsmenü" "https://linkfire.com/advent-208" ])
+
+    page.Errors |> should be Empty
+    page.Entries |> List.map _.Title |> should equal [ "Beim Raubzug helfen Ahnungslose"; "Drohbriefe von Unbekannt"; "Geheimnis im Tresor" ]
+    page.Skipped |> List.map (fun s -> s.Number, s.Reason) |> should equal [ Some 221, Blacklisted; Some 209, Blacklisted; Some 208, Blacklisted ]
+
+[<Fact>]
 let ``title that merely contains a blacklisted title is not skipped`` () =
     let page = parsePage (pageOf [ titledEntry "240" "Weihnachtsgeiseln 2" "https://linkfire.com/x2" ])
 
