@@ -1,0 +1,61 @@
+# Visits the Linkfire page of each record that has one, oldest check first, and stores the provider links it finds.
+# The records live in the private repository AlbumShuffler/linkfire-data and are committed there through the GitHub
+# REST API. The workflow's own token cannot write to another repository, so the fine-grained token in the secret
+# DATA_REPO_TOKEN is used (Contents: read and write on the data repository only).
+name: Resolve (Linkfire)
+
+on:
+  schedule:
+    - cron: "42 * * * *"   # hourly at minute 42
+  workflow_dispatch:
+
+permissions:
+  contents: read   # this repository is only checked out; the data repository is written with DATA_REPO_TOKEN
+
+# Shared with the discover workflow: one run at a time, so the two never race on the data file.
+# A run that starts while another is running waits for it; it is not cancelled.
+concurrency:
+  group: linkfire-data
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build src/KassettenWechsler.Linkfire.fsproj -c Release
+
+      - name: Cache Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('src/KassettenWechsler.Linkfire.fsproj') }}
+
+      # The app installs Chromium itself on first use, but not the system libraries it needs; this step installs both.
+      - name: Install Chromium and its system libraries
+        run: pwsh src/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: Run resolve
+        env:
+          GITHUB_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          GITHUB_REPO: AlbumShuffler/linkfire-data
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::the repository secret DATA_REPO_TOKEN is not set (see README, GitHub Actions)"
+            exit 1
+          fi
+          set +e
+          dotnet src/bin/Release/net10.0/KassettenWechsler.Linkfire.dll resolve
+          code=$?
+          case "$code" in
+            0) ;;
+            2) echo "::warning::resolve stopped after at least one success; partial results were pushed (exit 2)" ;;
+            *) echo "::error::resolve failed with exit code $code"; exit "$code" ;;
+          esac

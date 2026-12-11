@@ -45,11 +45,13 @@ module Env =
     [<Literal>]
     let GitHubRepo = "GITHUB_REPO"
 
+    /// Not GITHUB_PATH: the GitHub Actions runner sets that name for its own use, and a workflow cannot override it.
     [<Literal>]
-    let GitHubPath = "GITHUB_PATH"
+    let DataPath = "LINKFIRE_DATA_PATH"
 
+    /// Not GITHUB_REF: the GitHub Actions runner sets that name to the ref of the run, and a workflow cannot override it.
     [<Literal>]
-    let GitHubRef = "GITHUB_REF"
+    let DataBranch = "LINKFIRE_DATA_BRANCH"
 
     [<Literal>]
     let LogLevel = "LOG_LEVEL"
@@ -58,7 +60,7 @@ module Env =
     let LinkfirePauseMs = "LINKFIRE_PAUSE_MS"
 
 let private defaultPath = "data/records.json"
-let private defaultRef = "main"
+let private defaultBranch = "main"
 let private defaultLogLevel = Info
 let private selectableLevels = [ Info; Debug ]
 
@@ -97,8 +99,8 @@ let load (lookup: string -> string option) : Result<AppConfig, string list> =
 
     let token = required Env.GitHubToken |> Result.map Secret
     let repo = required Env.GitHubRepo |> Result.bind parseRepo
-    let path = Ok (withDefault Env.GitHubPath defaultPath)
-    let gitRef = Ok (withDefault Env.GitHubRef defaultRef)
+    let path = Ok (withDefault Env.DataPath defaultPath)
+    let gitRef = Ok (withDefault Env.DataBranch defaultBranch)
     let level = parseLogLevel (withDefault Env.LogLevel (Log.levelName defaultLogLevel))
     let pause = parsePauseMs (withDefault Env.LinkfirePauseMs (string defaultLinkfirePauseMs))
 

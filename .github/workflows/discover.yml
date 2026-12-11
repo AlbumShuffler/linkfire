@@ -1,0 +1,44 @@
+# Crawls the tkkg.de catalogue and reconciles the stored records with it (adds, updates, deletes).
+# The records live in the private repository AlbumShuffler/linkfire-data and are committed there through the GitHub
+# REST API. The workflow's own token cannot write to another repository, so the fine-grained token in the secret
+# DATA_REPO_TOKEN is used (Contents: read and write on the data repository only).
+name: Discover (tkkg.de)
+
+on:
+  schedule:
+    - cron: "17 3 * * 5"   # Fridays 03:17 UTC: new episodes are usually released on Fridays
+  workflow_dispatch:
+
+permissions:
+  contents: read   # this repository is only checked out; the data repository is written with DATA_REPO_TOKEN
+
+# Shared with the resolve workflow: one run at a time, so the two never race on the data file.
+# A run that starts while another is running waits for it; it is not cancelled.
+concurrency:
+  group: linkfire-data
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build src/KassettenWechsler.Linkfire.fsproj -c Release
+
+      - name: Run discover
+        env:
+          GITHUB_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          GITHUB_REPO: AlbumShuffler/linkfire-data
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::the repository secret DATA_REPO_TOKEN is not set (see README, GitHub Actions)"
+            exit 1
+          fi
+          dotnet src/bin/Release/net10.0/KassettenWechsler.Linkfire.dll discover

@@ -49,8 +49,8 @@ All configuration comes from environment variables.
 |----------|----------|---------|---------|-------------|
 | `GITHUB_TOKEN` | yes | — | both | Fine-grained personal access token from setup step 2. Never logged. |
 | `GITHUB_REPO` | yes | — | both | `owner/name` of the data repository. |
-| `GITHUB_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
-| `GITHUB_REF` | no | `main` | both | Branch to read from and commit to. |
+| `LINKFIRE_DATA_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
+| `LINKFIRE_DATA_BRANCH` | no | `main` | both | Branch to read from and commit to. |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug`. |
 | `LINKFIRE_PAUSE_MS` | no | `60000` | both | Pause in milliseconds before each external request after the first of a run: each Linkfire page load (`resolve`) and each YouTube Music playlist page (both commands). At the default, an hourly run resolves about 59 records at most. |
 
@@ -187,11 +187,33 @@ Secrets are never logged: not the token, not `Authorization` headers, not GitHub
 - Discover has no retries. A transient catalogue error fails that week's run; the next week's run retries.
 - Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest-checked records.
 - If the Chromium process crashes in the middle of a `resolve` run, the whole process exits and nothing from that run is committed. This is accepted for the first version.
-- The browser path has not yet been run against live Linkfire pages. Check the first `resolve` run's logs before relying on it.
 
 ## Scheduling
 
-The app runs once per invocation and does not schedule itself. Use systemd timers, cron or similar: a weekly job for `discover` and an hourly job for `resolve`.
+The app runs once per invocation and does not schedule itself. This repository schedules it with GitHub Actions (below). Elsewhere, use systemd timers, cron or similar: a weekly job for `discover` and an hourly job for `resolve`.
+
+`GITHUB_PATH` and `GITHUB_REF` are not used as setting names because the Actions runner sets both for its own use, and a workflow cannot override them.
+
+### GitHub Actions
+
+Two workflows run the commands: **Discover (tkkg.de)** (`.github/workflows/discover.yml`) runs `discover` on Fridays at 03:17 UTC, because new episodes usually come out on Fridays, and **Resolve (Linkfire)** (`.github/workflows/resolve.yml`) runs `resolve` every hour at minute 42. Both write to the private repository `AlbumShuffler/linkfire-data`, so the records are never public even though this repository is. A workflow's own token cannot write to another repository, so the workflow uses a fine-grained token stored in the repository secret `DATA_REPO_TOKEN`.
+
+One-time setup:
+
+1. Create the data repository with `data/records.json` containing `[]` (setup step 1). For this repository it is `AlbumShuffler/linkfire-data`.
+2. Create a fine-grained token as in setup step 2. Set **Resource owner** to the organisation that owns the data repository, select only the data repository, and give it **Contents: Read and write**. If the organisation requires approval for fine-grained tokens, an organisation owner approves it once.
+3. Store it as a repository secret of this repository: Settings → Secrets and variables → Actions → New repository secret, name `DATA_REPO_TOKEN`. Or run `gh secret set DATA_REPO_TOKEN --repo AlbumShuffler/linkfire` and paste the token when asked.
+
+Operation:
+
+- Actions → Discover (tkkg.de) or Resolve (Linkfire) → Run workflow starts that command by hand. Use it for the first `discover`.
+- Each workflow can be disabled on its own under Actions, for example `resolve` while Linkfire blocks requests.
+- Only one run executes at a time across both workflows (shared concurrency group). A run that starts while another is running waits for it, so `discover` and `resolve` never conflict on the data file.
+- Exit codes 0 and 2 mark the run as passed; exit 2 adds a warning that `resolve` stopped after a partial push. Exit 1 and 3 fail the run.
+- `resolve` installs Chromium and its system libraries in each run; the browser download is cached between runs.
+- When the token expires, every run fails with an authorization error. Create a new token and update the secret.
+- GitHub disables scheduled workflows in a public repository after 60 days without activity in it. The data commits go to the other repository and do not count. GitHub sends an email when this happens; re-enable the workflow under Actions.
+- The job logs of a public repository are public. They contain episode numbers, titles, Linkfire URLs and the names of the stored link fields, but not the stored provider links.
 
 ## Development
 

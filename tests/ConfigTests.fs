@@ -32,6 +32,22 @@ let ``defaults are applied`` () =
     config.LinkfirePauseMs |> should equal 60000
 
 [<Fact>]
+let ``data path and branch are read from their own variables`` () =
+    let config = load (env (valid @ [ "LINKFIRE_DATA_PATH", "records.json"; "LINKFIRE_DATA_BRANCH", "store" ])) |> expectOk
+
+    config.GitHub.Path |> should equal "records.json"
+    config.GitHub.Ref |> should equal "store"
+
+[<Fact>]
+let ``GITHUB_PATH and GITHUB_REF as set by the Actions runner are ignored`` () =
+    let runner = [ "GITHUB_PATH", "/home/runner/work/_temp/_runner_file_commands/add_path_1"; "GITHUB_REF", "refs/heads/main" ]
+
+    let config = load (env (valid @ runner)) |> expectOk
+
+    config.GitHub.Path |> should equal "data/records.json"
+    config.GitHub.Ref |> should equal "main"
+
+[<Fact>]
 let ``a missing token is reported`` () =
     load (env [ "GITHUB_REPO", "owner/records" ]) |> errorsOf |> should equal [ "GITHUB_TOKEN is required" ]
 

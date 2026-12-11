@@ -111,6 +111,6 @@ let ``logged tag values are pinned`` () =
 
 [<Fact>]
 let ``environment variable names are pinned`` () =
-    [ Config.Env.GitHubToken; Config.Env.GitHubRepo; Config.Env.GitHubPath; Config.Env.GitHubRef
+    [ Config.Env.GitHubToken; Config.Env.GitHubRepo; Config.Env.DataPath; Config.Env.DataBranch
       Config.Env.LogLevel; Config.Env.LinkfirePauseMs ]
-    |> should equal [ "GITHUB_TOKEN"; "GITHUB_REPO"; "GITHUB_PATH"; "GITHUB_REF"; "LOG_LEVEL"; "LINKFIRE_PAUSE_MS" ]
+    |> should equal [ "GITHUB_TOKEN"; "GITHUB_REPO"; "LINKFIRE_DATA_PATH"; "LINKFIRE_DATA_BRANCH"; "LOG_LEVEL"; "LINKFIRE_PAUSE_MS" ]
