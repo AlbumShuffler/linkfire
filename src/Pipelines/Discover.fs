@@ -20,8 +20,9 @@ let caseField (c: MergeCase) : string =
     | MetadataUpdated -> "metadata_updated"
     | Unchanged -> "unchanged"
 
-/// Subject line with the counts; when records were deleted, a body line names their numbers.
-let private commitMessage (cases: Map<MergeCase, int>) (deleted: int list) : string =
+/// Subject line with the counts. When records were deleted, the body lists each deleted episode as "- <number>: <title>",
+/// ascending by number, so deletions are readable in git log without the diff.
+let private commitMessage (cases: Map<MergeCase, int>) (deleted: Record list) : string =
     let count (c: MergeCase) = Map.find c cases
     let added = count Inserted
     let removed = count Deleted
@@ -31,9 +32,9 @@ let private commitMessage (cases: Map<MergeCase, int>) (deleted: int list) : str
     let subject = $"discovery: %i{added} added, %i{updated} updated, %i{removed} removed"
     match deleted with
     | [] -> subject
-    | numbers ->
-        let listed = numbers |> List.sort |> List.map string |> String.concat ", "
-        $"%s{subject}\n\nremoved: %s{listed}"
+    | records ->
+        let lines = records |> List.sortBy _.Number |> List.map (fun r -> $"- %i{r.Number}: %s{r.Title}")
+        String.concat "\n" ([ subject; ""; "removed:" ] @ lines)
 
 /// Turns each direct candidate's YouTube link into a browse URL. Stops at the first failure; nothing is written then.
 let private deriveYouTube (ports: DiscoverPorts) (stored: Record list) (entries: CandidateRecord list) : Task<Result<CandidateRecord list, string>> =
@@ -111,7 +112,8 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                             log Info Log.Event.PushSkip [ Log.Field.Reason, S (skipReasonName NoChanges) ]
                             return CleanNoOp
                         else
-                            let message = commitMessage reconciliation.Cases deleted
+                            let deletedRecords = snapshot.Records |> List.filter (fun r -> List.contains r.Number deleted)
+                            let message = commitMessage reconciliation.Cases deletedRecords
                             let request : WriteRequest =
                                 { BaseSha = snapshot.BaseSha
                                   Records = reconciliation.Records

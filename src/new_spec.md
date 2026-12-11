@@ -121,7 +121,7 @@ For every `number` seen in this week's scrape, compared against the previous rec
 - One commit per run, containing the full merged record set.
 - Formatted for readable diffs (2-space indent, trailing newline).
 - Base-SHA-guarded write (same optimistic-concurrency rule as §6 below): on conflict, fail loudly, never overwrite blindly.
-- Commit message: `discovery: N added, M updated, K removed`. When records were deleted, a blank line and `removed: <numbers>` follow, the numbers ascending and separated by `, `.
+- Commit message: `discovery: N added, M updated, K removed`. When records were deleted, a blank line, the line `removed:` and one line `- <number>: <title>` per deleted episode follow, ascending by number.
 
 ### 3.5 Catalogue site
 

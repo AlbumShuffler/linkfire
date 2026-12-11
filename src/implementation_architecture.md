@@ -318,7 +318,7 @@ Rule for exit 2: only when the partial commit **succeeded**. If the partial writ
 | D7 | Return | — | `Pushed commit` | — | — |
 
 - Empty candidate list is a validation error, not a valid empty catalogue. Otherwise an empty scrape deletes every record. `[Proposed]`
-- Commit message: `discovery: N added, M updated, K removed`, where N = `Inserted`, K = `Deleted`, M = `ResetForReresolution + SwitchedToDirect + SwitchedToLinkfire + DirectUpdated + MetadataUpdated`. `[Accepted]` format from spec §3.4.
+- Commit message: `discovery: N added, M updated, K removed`, where N = `Inserted`, K = `Deleted`, M = `ResetForReresolution + SwitchedToDirect + SwitchedToLinkfire + DirectUpdated + MetadataUpdated`. When K > 0, the body is the line `removed:` followed by `- <number>: <title>` per deleted record (title as stored), ascending by number. `[Accepted]` format from spec §3.4.
 - Records written sorted by `Number` ascending. `[Proposed]`
 - Discover never calls Linkfire and never sets `LastChecked`. `[Accepted]`
 
