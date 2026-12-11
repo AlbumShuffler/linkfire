@@ -3,7 +3,7 @@
 **Version:** 0.1
 **Status:** Accepted and implemented (ADR-57 to ADR-61). `[Decided by user]` = user direction in the brief. `[Proposed]` = architect decision; the engineer follows it unless the user objects. `[Open]` = needs the user (§12).
 **Depends on:** `new_spec.md` v0.1 §2 (stored schema), `implementation_architecture.md` v0.1 §2, §3.1, §9, §13, `youtube_music_design.md` v0.1 §3, §4, §6.1 (ADR-42 to ADR-56).
-**Amends, once accepted:** `implementation_architecture.md` §2, §3.1 (record shape), §9 row 3 ("four provider fields"); `youtube_music_design.md` §3.1 (field list) and §6.1 (`Derived` shape, ADR-53 signature). Adds ADR-57 to ADR-61 to §13. Supersedes nothing.
+**Amends:** `implementation_architecture.md` §2, §3.1 (record shape), §9 row 3 ("four provider fields"); `youtube_music_design.md` §3.1 (field list) and §6.1 (`Derived` shape, ADR-53 signature). Adds ADR-57 to ADR-61 to §13. Supersedes nothing.
 
 ---
 
@@ -19,19 +19,19 @@ The provider fields `SpotifyUrl`, `AppleMusicUrl`, `AmazonMusicUrl`, `DeezerUrl`
 
 | # | Decision | Status | § |
 |---|----------|--------|---|
-| 1 | `Links: ProviderLinks` nested in `Record` and `CandidateRecord`; YouTube is one `YouTube: YouTubeLink option`; no map | Proposed; OQ-P1 for the §3.1 shape | 3 |
-| 2 | One provider table in `Core.Providers`: data plus two accessors (`Url`, `Keep`). Empty, diff and reset come from `Providers.empty` and record equality | Proposed | 4 |
-| 3 | Flat `RecordDto` kept; provider keys from `Providers.Keys`; `storedKeys` derived; one shared `linkErrors` | Proposed | 5 |
-| 4 | Hosts only in the table; YouTube origin and URL forms only in `Core.YouTubeMusic` | Proposed | 6 |
-| 5 | No new file, compile order unchanged; Core, Catalogue and Pipelines stay pure | Proposed | 7 |
-| 6 | Six migration steps, each buildable and green | Proposed | 8 |
-| 7 | Guards G1 to G4, and FS0025 (incomplete match) as a compile error | Proposed | 9 |
-| 8 | No change to JSON, logs or behaviour; one unreachable message removed | Proposed | 10 |
-| - | "Constants" module: no general module; the provider part goes into `Core.Providers` | Proposed | 4.3 |
+| 1 | `Links: ProviderLinks` nested in `Record` and `CandidateRecord`; YouTube is one `YouTube: YouTubeLink option`; no map | Accepted; OQ-P1 answered | 3 |
+| 2 | One provider table in `Core.Providers`: data plus two accessors (`Url`, `Keep`). Empty, diff and reset come from `Providers.empty` and record equality | Accepted | 4 |
+| 3 | Flat `RecordDto` kept; provider keys from `Providers.Keys`; `storedKeys` derived; one shared `linkErrors` | Accepted | 5 |
+| 4 | Hosts only in the table; YouTube origin and URL forms only in `Core.YouTubeMusic` | Accepted | 6 |
+| 5 | No new file, compile order unchanged; Core, Catalogue and Pipelines stay pure | Accepted | 7 |
+| 6 | Six migration steps, each buildable and green | Accepted | 8 |
+| 7 | Guards G1 to G4, and FS0025 (incomplete match) as a compile error | Accepted | 9 |
+| 8 | No change to JSON, logs or behaviour; one unreachable message removed | Accepted | 10 |
+| - | "Constants" module: no general module; the provider part goes into `Core.Providers` | Accepted | 4.3 |
 
 ---
 
-## 3. Model shape `[Proposed]`
+## 3. Model shape `[Accepted]`
 
 ```fsharp
 namespace KassettenWechsler.Linkfire
@@ -62,7 +62,7 @@ Why:
 
 ---
 
-## 4. Provider table `[Proposed]`
+## 4. Provider table `[Accepted]`
 
 ### 4.1 Shape (`Core/Providers.fs`, extended in place)
 
@@ -123,7 +123,7 @@ Why two accessors and no setter: every write over all providers either copies a 
 
 Per-field code still written by hand: `Model.fs`, `Providers.empty`, `Providers.spec`, `Providers.classify`, `RecordDto`, `toDto`, `linksOfDto`. Each of these record expressions fails to compile when a field is added, or is checked by G1 or G3.
 
-### 4.3 The "Constants" suggestion `[Proposed]`
+### 4.3 The "Constants" suggestion `[Accepted]`
 
 **No general `Constants` module.** A module grouped by "is a constant" has many unrelated reasons to change, every other module ends up depending on it, and it hides who owns each value. The part of the idea that fits is one home for provider knowledge. That home is `Core.Providers`, extended as in §4.1, at its current compile position.
 
@@ -136,7 +136,7 @@ Per-field code still written by hand: `Model.fs`, `Providers.empty`, `Providers.
 
 ---
 
-## 5. Codec and shared validation `[Proposed]`
+## 5. Codec and shared validation `[Accepted]`
 
 - `RecordDto` keeps its fields and declaration order. Provider attributes become `[<JsonPropertyName(Keys.SpotifyUrl)>]` and so on. ~~The five record keys stay as literal strings in the codec.~~ Superseded by ADR-62: they use `RecordKeys`.
 - `storedKeys : string list` is public and replaces the private `requiredKeys`: `[ "number"; "title"; "description"; "linkfire_url" ] @ (Providers.all |> List.collect (fun s -> s.Key :: s.ExtraKeys)) @ [ "last_checked" ]`. Superseded by ADR-62 in the literals: the record keys are written as `RecordKeys.Number` and so on; the key order is unchanged.
@@ -155,7 +155,7 @@ Per-field code still written by hand: `Model.fs`, `Providers.empty`, `Providers.
   - Then, if `YouTube.ListId` is malformed, it emits `"{label}: youtube_list_id must be an album list id OLAK5uy_..."`.
   - `candidateErrors` = shape @ `linkfire_url` https @ `linkErrors` @ source errors.
 
-## 6. Hosts and YouTube forms `[Proposed]`
+## 6. Hosts and YouTube forms `[Accepted]`
 
 - Hosts are listed only in the table (`spec.Hosts`). `providerOf` builds its host map from `all`, and `providerByHost` is deleted.
 - `Core.YouTubeMusic` compiles before `Core.Providers` and owns the YouTube Music origin:
@@ -168,7 +168,7 @@ Per-field code still written by hand: `Model.fs`, `Providers.empty`, `Providers.
   - Afterwards, `music.youtube.com` appears in exactly one place in `src` outside comments.
 - The shape checks (`isBrowseUrl`, `isAlbumListId`, `normalise`) stay in `Core.YouTubeMusic`. The table names the rule (`UrlRule.YouTubeBrowse`), and `Core.Validation` applies it.
 
-## 7. Compile order and layering `[Proposed]`
+## 7. Compile order and layering `[Accepted]`
 
 No new file, and the order in `src/KassettenWechsler.Linkfire.fsproj` stays as it is. Only rows whose contents or dependencies change are listed. New dependencies are in bold.
 
@@ -190,7 +190,7 @@ Catalogue and Pipelines stay pure: no new effect, no I/O, no new port. Every new
 
 ---
 
-## 8. Migration plan `[Proposed]`
+## 8. Migration plan `[Accepted]`
 
 Each step builds `src`, `tests` and `integration_tests` and keeps every unit test green. The count starts at 230.
 
@@ -205,7 +205,7 @@ Each step builds `src`, `tests` and `integration_tests` and keeps every unit tes
 
 Steps 2 and 3 are mechanical but touch many tests; review them only for "no logic change". The logic is in steps 4 and 5.
 
-## 9. Guards for the single definition `[Proposed]`
+## 9. Guards for the single definition `[Accepted]`
 
 | ID | Test (file) | Asserts | Catches |
 |----|-------------|---------|---------|
@@ -214,7 +214,7 @@ Steps 2 and 3 are mechanical but touch many tests; review them only for "no logi
 | G3 | the table owns every slot (`ProvidersTests`) | A hand-written `full : ProviderLinks` with every slot set (YouTube with a list id). `all \|> List.fold (fun acc s -> s.Keep full acc) empty = full`, and for each `s`, only `s` reads a URL from `s.Keep full empty` | a field without an entry, or a wrong accessor. `full` stops compiling when a field is added |
 | G4 | hosts are unique and classify into their slot (`ProvidersTests`) | Hosts are distinct across `all`; for each host `h` of `s`, `s.Url (classify [ $"https://{h}/x" ])` is `Some` | duplicate or misrouted hosts |
 
-## 10. What does not change `[Proposed]`
+## 10. What does not change `[Accepted]`
 
 - **Stored JSON:** keys, key order, explicit nulls, indentation and line endings, timestamp format. The output is byte-identical (existing codec tests plus G1).
 - **Logs:** event names, field names, and the values of `fields` and `kept`. The table order equals today's hand-written order: spotify, apple, amazon, deezer, youtube.
@@ -229,7 +229,7 @@ Steps 2 and 3 are mechanical but touch many tests; review them only for "no logi
 
 After that, validation, required keys, the `fields` and `kept` logs, diffing, the reset, the emptiness check and null-preservation work without further edits.
 
-## 12. Open questions
+## 12. Open questions (all answered: `implementation_architecture.md` §14)
 
 | ID | Question | Blocks | Recommendation |
 |----|----------|--------|----------------|

@@ -45,7 +45,7 @@ Why: the stored form lives on `music.youtube.com`, and the only verified input i
 Rules:
 - Only the `list` query value is read. Linkfire tracking parameters (`src`, `lId`, `cId`) are never sent to YouTube.
 - The playlist page is fetched from the rebuilt URL `https://music.youtube.com/playlist?list={listId}`, not from the Linkfire URL.
-- Stored browse URLs never carry a query or fragment. A catalogue browse link with `?si=…` is stored without it `[Proposed]` (ADR-52). This is a small deviation from D2's wording "stored as given"; `[Open]` OQ-Y1.
+- Stored browse URLs never carry a query or fragment. A catalogue browse link with `?si=…` is stored without it `[Accepted]` (ADR-52). This is a small deviation from D2's wording "stored as given"; OQ-Y1 answered: drop the query.
 
 ### 2.3 Browse-ID derivation: pure parser `[Proposed]` (ADR-46)
 
@@ -84,11 +84,11 @@ Key `youtube_music_url` is added after `deezer_url`, and `youtube_list_id` after
 
 Key order in the output is the declaration order of `RecordDto`. The new properties go after `DeezerUrl`, in the order above. `youtube_list_id` is null whenever `youtube_music_url` is null, and is always null for a browse-form catalogue link (no list id is involved).
 
-### 3.3 Codec and validation `[Proposed]` (ADR-51)
+### 3.3 Codec and validation `[Accepted]` (ADR-51)
 
 - `Core/RecordCodec.fs`: add `[<JsonPropertyName "youtube_music_url">] YoutubeMusicUrl: string` and `[<JsonPropertyName "youtube_list_id">] YoutubeListId: string` after `DeezerUrl`; add both keys to `requiredKeys` (eleven keys); add the URL to the https check list. Since ADR-59 these are `RecordCodec.storedKeys` and `Core.Validation.linkErrors`.
 - A non-null `youtube_list_id` must match `^OLAK5uy_[A-Za-z0-9_-]+$` and requires a non-null `youtube_music_url`. Violation: one error per broken rule, so a malformed list id without a URL gives two.
-- **Extra rule, beyond "same strictness" (D1):** a non-null `youtube_music_url` must match the canonical browse form `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. Violation: `record N: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_…`. Reason: the only form the consumer (tools) can use is the browse form, and a playlist value must never reach the store. The other provider fields have no such check. `[Open]` OQ-Y5: confirm this exception to "same strictness".
+- **Extra rule, beyond "same strictness" (D1):** a non-null `youtube_music_url` must match the canonical browse form `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. Violation: `record N: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_…`. Reason: the only form the consumer (tools) can use is the browse form, and a playlist value must never reach the store. The other provider fields have no such check. OQ-Y5 answered: the exception to "same strictness" is accepted.
 - `Core/Validation.fs`: the candidate `youtube_music_url` gets the same browse-form check. The candidate source rule (exactly one of Linkfire or at least one provider URL) counts YouTube as a provider. `youtube_list_id` is not a provider and is not counted; candidates get it from Discover's derivation (§5).
 
 ### 3.4 `new_spec.md` amendments (to be made by the user or applied by the engineer)
@@ -171,10 +171,10 @@ Why a single 404 does not stop the run: it is about one album, and the queue put
 
 On a stop, the current record is not resolved, so it keeps its old values. Earlier records follow the existing partial-push rules (§4.2 of `new_spec.md`). `record.fail` gets a `stage` field (§6.4).
 
-### 6.3 Pacing and timeouts `[Proposed]` (ADR-49, ADR-26)
+### 6.3 Pacing and timeouts `[Accepted]` (ADR-49; ADR-26 proposed)
 
 - One shared `Adapters.Pacer` (created in `Program.fs` with `LINKFIRE_PAUSE_MS`, for both commands) gates every external request of the run: each Linkfire navigation and each YouTube page fetch. It waits before every request except the first of the run. This replaces the `navigations` counter in `Adapters/LinkfireBrowser.fs` (`Session`). An invalid `LINKFIRE_PAUSE_MS` is a configuration error for both commands (ADR-54).
-- Cost: a record that needs a fetch adds one pause (default 60 s). `[Open]` OQ-Y3.
+- Cost: a record that needs a fetch adds one pause (default 60 s). OQ-Y3 answered: accepted, no separate pause setting.
 - YouTube HTTP: GET only, timeout 30 s, one request per record at most, no retry (ADR-22). The response body is read up to 5 MB (`maxBodyBytes`); a larger body is a changed page (`YouTubeUnresolved`). The User-Agent is a normal browser string. No cookie container, no UA rotation, and no bypass of a 401/403/429: those always stop the run (spec §5, bot-detection non-goal).
 
 ### 6.4 Port, adapter and wiring
@@ -245,10 +245,10 @@ Out of scope: live `music.youtube.com`, real Playwright, wall-clock pacing.
 | ADR-46 | Browse ID: pure parser `browseIdOf` returning `Result`; canonical link must name the album; exactly one distinct `MPREb_` token; `Error` otherwise | Proposed | §2.3; guarantee limited: a single foreign token on a matching page is not detectable |
 | ADR-47 | YouTube failures: 401/403/429, 5xx, other 4xx, timeouts and changed pages (no browse ID, several, canonical missing or for another album, body over 5 MB) stop the run; a 404 leaves the field null with a warning, and three consecutive 404s in one run stop the run (threshold amended) | Accepted | §6.2; OQ-Y2 answered (stop) |
 | ADR-48 | A stored browse URL is reused without a request only while its `youtube_list_id` equals the current list id (ADR-55) | Proposed | §6.1 |
-| ADR-49 | One shared pacer for Linkfire and YouTube requests; first request of the run unpaced | Proposed | §6.3 |
+| ADR-49 | One shared pacer for Linkfire and YouTube requests; first request of the run unpaced | Accepted | §6.3; OQ-Y3 answered |
 | ADR-50 | Discover derives YouTube links like Resolve (one function `derive`); an entry left without a provider fails validation (ADR-34) | Accepted | §5; OQ-Y4 answered (playlist links do occur in the catalogue) |
-| ADR-51 | Codec and validation require the canonical browse form for `youtube_music_url` | Proposed | §3.3; extends D1 `[Open]` OQ-Y5 |
-| ADR-52 | Stored browse URL is canonical: scheme, host and path only, query dropped | Proposed | §2.2; `[Open]` OQ-Y1 |
+| ADR-51 | Codec and validation require the canonical browse form for `youtube_music_url` | Accepted | §3.3; extends D1; OQ-Y5 answered |
+| ADR-52 | Stored browse URL is canonical: scheme, host and path only, query dropped | Accepted | §2.2; OQ-Y1 answered |
 | ADR-55 | Stored `youtube_list_id` is the reuse key of the stored browse URL; a 404 for a changed list id clears the stored pair | Accepted | §3.2, §6.1; review M1 |
 | ADR-56 | Classification prefers an album-form YouTube link over other `music.youtube.com` links | Accepted | §3.1; review m3 |
 
@@ -258,10 +258,10 @@ Out of scope: live `music.youtube.com`, real Playwright, wall-clock pacing.
 
 | ID | Question | Blocks | Recommendation |
 |----|----------|--------|----------------|
-| OQ-Y1 | D2 says catalogue browse links are stored "as given". Is dropping the query (ADR-52) acceptable? | Codec and Discover canonicalisation | Yes, drop the query. The album is the same, and the stored value stays clean |
+| OQ-Y1 | D2 says catalogue browse links are stored "as given". Is dropping the query (ADR-52) acceptable? | Codec and Discover canonicalisation | Answered: Yes, drop the query. The album is the same, and the stored value stays clean |
 | OQ-Y2 | Accept that a changed YouTube page (no browse ID on any album) gives warnings, not a stop, so the run continues and Linkfire data is still written? | ADR-47 | Answered: no. A changed page stops the run (ADR-47 as amended). The 404 stays a warning |
-| OQ-Y3 | Accept one extra pause per fetched YouTube link (60 s at the default)? Or a separate `LINKFIRE_YOUTUBE_PAUSE_MS`? | ADR-49 | Accept the shared pacer. Revisit only if the run time becomes a problem |
+| OQ-Y3 | Accept one extra pause per fetched YouTube link (60 s at the default)? Or a separate `LINKFIRE_YOUTUBE_PAUSE_MS`? | ADR-49 | Answered: Accept the shared pacer. Revisit only if the run time becomes a problem |
 | OQ-Y4 | Does the TKKG catalogue ever give playlist-form YouTube links directly? | ADR-50 | Answered: yes. Discover derives them like Resolve (ADR-50 as amended) |
-| OQ-Y5 | Is the browse-form check in the codec (ADR-51) allowed beyond "same strictness"? | §3.3 | Yes. The consumer depends on the browse form, and a playlist value must not reach the store |
+| OQ-Y5 | Is the browse-form check in the codec (ADR-51) allowed beyond "same strictness"? | §3.3 | Answered: Yes. The consumer depends on the browse form, and a playlist value must not reach the store |
 
 No other open items.
