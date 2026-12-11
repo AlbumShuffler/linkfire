@@ -27,24 +27,31 @@ Compile order (top to bottom; a file may only use files above it):
 
 | # | File | Module / namespace | Single responsibility | May depend on | Kind |
 |---|------|--------------------|-----------------------|---------------|------|
-| 1 | `Model.fs` (existing) | `namespace KassettenWechsler.Linkfire` | Domain types: `Record`, `CandidateRecord`, `ProviderLinks` | — | pure |
-| 2 | `Core/Providers.fs` | `Core.Providers` | Provider hosts (exact https host match, four providers; ADR-31), `classify : string list -> ProviderLinks` | Model | pure |
-| 3 | `Core/Validation.fs` | `Core.Validation` | `candidates : CandidateRecord list -> Result<CandidateRecord list, string list>` | Model | pure |
-| 4 | `Core/RecordCodec.fs` | `Core.RecordCodec` | JSON text ⇄ `Record list` (explicit DTO, snake_case keys) | Model | pure |
-| 5 | `Core/Reconcile.fs` | `Core.Reconcile` | Discovery merge (§9) | Model | pure |
-| 6 | `Core/Resolution.fs` | `Core.Resolution` | Resolve queue order, null-preservation merge, write-back merge | Model | pure |
-| 7 | `Catalogue/TkkgCatalogue.fs` (existing, ported) | `Catalogue.TkkgCatalogue` | TKKG page parsing and crawl (§5.2) | Model, Core.Providers | pure (fetch injected) |
-| 8 | `Catalogue/LinkfireExtraction.fs` | `Catalogue.LinkfireExtraction` | Rendered Linkfire HTML → provider URL list (§5.3) | Core.Providers | pure |
-| 9 | `Ports.fs` (replaces `Effects.fs`) | `Ports` | Effect port records and error types (§4). No implementations. | Model | types only |
-| 10 | `Outcome.fs` | `Outcome` | `RunOutcome` and `exitCode` (§6.3) | Ports | pure |
-| 11 | `Config.fs` (existing placeholder) | `Config` | Config types and `load` over a lookup function (§5.1) | Ports (for `Level`) | pure |
-| 12 | `Pipelines/Discover.fs` | `Pipelines.Discover` | `run : DiscoverPorts -> Task<RunOutcome>` (§7) | Model, Core.*, Catalogue.TkkgCatalogue, Ports, Outcome | orchestration |
-| 13 | `Pipelines/Resolve.fs` | `Pipelines.Resolve` | `run : ResolvePorts -> Task<RunOutcome>` (§8) | Model, Core.*, Ports, Outcome | orchestration |
-| 14 | `Adapters/GitHubStore.fs` | `Adapters.GitHubStore` | `GitHubStore` port over REST Contents API | Ports, Config, Core.RecordCodec | effect |
-| 15 | `Adapters/TkkgHttp.fs` | `Adapters.TkkgHttp` | `CatalogueFetch` port over HttpClient | Catalogue.TkkgCatalogue (`pageUrl`) | effect |
-| 16 | `Adapters/LinkfireBrowser.fs` | `Adapters.LinkfireBrowser` | `LinkfireResolver` port over Playwright (navigate, wait, status, HTML) | Ports, Catalogue.LinkfireExtraction | effect |
-| 17 | `Adapters/ConsoleLogger.fs` | `Adapters.ConsoleLogger` | `Logger` port → JSON lines on stdout | Ports, Config | effect |
-| 18 | `Program.fs` | `Program` | Argument parsing, composition root, exit code | everything | edge |
+| 1 | `Model.fs` (existing) | `namespace KassettenWechsler.Linkfire` | Domain types: `YouTubeLink`, `ProviderLinks`, `Record`, `CandidateRecord` (§3.1). Types only | — | types only |
+| 1a | `Core/RecordKeys.fs` | `namespace KassettenWechsler.Linkfire`, module `RecordKeys` | Stored JSON keys of the non-provider record fields, as literals (ADR-62) | — | pure |
+| 2 | `Core/YouTubeMusic.fs` | `Core.YouTubeMusic` | YouTube Music origin (`Host`, `browseUrl`, `playlistUrl`), id prefixes and patterns, `normalise`, `DropReason` (ADR-60) | — | pure |
+| 3 | `Core/Providers.fs` | `Core.Providers` | The provider table (ADR-58): `Provider`, `Keys`, `UrlRule`, `ProviderSpec`, `spec`, `all`; `empty`, `isEmpty`, `classify : string list -> ProviderLinks` (exact https host match; ADR-31, ADR-44) | Model, Core.YouTubeMusic | pure |
+| 4 | `Core/Validation.fs` | `Core.Validation` | `isHttpsUrl`, `linkErrors` (shared with the codec, ADR-59), `httpsUrlErrors`, `listIdErrors`, `shapeErrors`, `duplicateNumberErrors` (rule helpers the codec reuses so each message exists once), `candidates : CandidateRecord list -> Result<CandidateRecord list, string list>` | Model, Core.Providers, Core.YouTubeMusic | pure |
+| 5 | `Core/RecordCodec.fs` | `Core.RecordCodec` | JSON text ⇄ `Record list` (explicit DTO, snake_case keys), `storedKeys` | Model, Core.Providers, Core.Validation, Core.YouTubeMusic | pure |
+| 6 | `Core/Reconcile.fs` | `Core.Reconcile` | Discovery merge (§9) | Model, Core.Providers | pure |
+| 7 | `Core/Resolution.fs` | `Core.Resolution` | Resolve queue order, null-preservation merge, write-back merge | Model, Core.Providers | pure |
+| 8 | `Catalogue/TkkgCatalogue.fs` (existing, ported) | `Catalogue.TkkgCatalogue` | TKKG page parsing and crawl (§5.2) | Model, Core.Providers, Core.Validation | pure (fetch injected) |
+| 9 | `Catalogue/LinkfireExtraction.fs` | `Catalogue.LinkfireExtraction` | Rendered Linkfire HTML → provider URL list (§5.3); `serviceSelector` used by the browser adapter | Core.Providers | pure |
+| 10 | `Catalogue/YouTubeMusicPage.fs` | `Catalogue.YouTubeMusicPage` | `browseIdOf`: playlist page HTML → browse ID (ADR-46) | Core.YouTubeMusic | pure |
+| 11 | `Ports.fs` (replaces `Effects.fs`) | `Ports` | Effect port records and error types (§4); `Service` and its log name. No implementations. | Model | types only |
+| 12 | `Log.fs` | `Log` | Log event names (`Log.Event`), field names (`Log.Field`), `levelName`, `listValue`, `timestampFormat` (the `ts` format); every `Logger.Emit` call uses them (ADR-62) | Ports | pure |
+| 13 | `Outcome.fs` | `Outcome` | `RunOutcome` and `exitCode` (§6.3), `SkipReason`, `joinErrors`, `ResolveError` texts and `statusError` (HTTP status → `ResolveError`, shared by the Linkfire and YouTube Music adapters) | Ports | pure |
+| 14 | `Config.fs` (existing placeholder) | `Config` | Config types, `Env` variable names, `requestTimeout` (ADR-26) and `load` over a lookup function (§5.1) | Ports (for `Level`), Log | pure |
+| 15 | `Pipelines/YouTubeStep.fs` | `Pipelines.YouTubeStep` | `derive`: the one YouTube derivation path for Discover and Resolve (ADR-53, ADR-57); `NotFoundReason` | Model, Ports, Core.YouTubeMusic | orchestration |
+| 16 | `Pipelines/Discover.fs` | `Pipelines.Discover` | `run : DiscoverPorts -> Task<RunOutcome>` (§7); `caseField` (log name of a merge case, public so the names test can pin it) | Model, Core.*, Catalogue.TkkgCatalogue, Ports, Log, Outcome, Pipelines.YouTubeStep | orchestration |
+| 17 | `Pipelines/Resolve.fs` | `Pipelines.Resolve` | `run : ResolvePorts -> Task<RunOutcome>` (§8) | Model, Core.*, Ports, Log, Outcome, Pipelines.YouTubeStep | orchestration |
+| 18 | `Adapters/Pacer.fs` | `Adapters.Pacer` | Shared pause before each external request except the first (ADR-49) | — | effect |
+| 19 | `Adapters/GitHubStore.fs` | `Adapters.GitHubStore` | `GitHubStore` port over REST Contents API | Ports, Log, Outcome, Config, Core.RecordCodec | effect |
+| 20 | `Adapters/TkkgHttp.fs` | `Adapters.TkkgHttp` | `CatalogueFetch` port over HttpClient | Catalogue.TkkgCatalogue (`pageUrl`) | effect |
+| 21 | `Adapters/LinkfireBrowser.fs` | `Adapters.LinkfireBrowser` | `LinkfireResolver` port over Playwright (navigate, wait, status, HTML) | Ports, Log, Config, Adapters.Pacer, Catalogue.LinkfireExtraction | effect |
+| 22 | `Adapters/YouTubeMusicHttp.fs` | `Adapters.YouTubeMusicHttp` | `YouTubeMusicLookup` port over HttpClient (§11) | Ports, Log, Config, Adapters.Pacer, Catalogue.YouTubeMusicPage, Core.YouTubeMusic | effect |
+| 23 | `Adapters/ConsoleLogger.fs` | `Adapters.ConsoleLogger` | `Logger` port → JSON lines on stdout | Ports, Log | effect |
+| 24 | `Program.fs` | `Program` | Argument parsing, composition root, exit code | everything | edge |
 
 Rules:
 - `Pipelines.*` never reference `Adapters.*`, `Config`, `System.IO`, `Console`, or `HttpClient`. They receive ports as arguments.
@@ -59,18 +66,23 @@ Rules:
 
 ### 3.1 Persisted record (`Model.fs`) `[Accepted]` shape, names `[Proposed]`
 
-Replaces `LinkfireRecord`. Field names follow the ported `CandidateRecord` (PascalCase), not the camelCase of `new_architecture.md`.
+Replaces `LinkfireRecord`. Field names follow the ported `CandidateRecord` (PascalCase), not the camelCase of `new_architecture.md`. The provider links are nested in one `ProviderLinks` value, and the YouTube URL and its list id are one value (ADR-57, user decision OQ-P1). The stored JSON stays flat (ADR-59).
 
 ```fsharp
 namespace KassettenWechsler.Linkfire
 
 open System
 
+/// The YouTube Music slot. Url is the classified link until YouTubeStep.derive replaces it with the browse form
+/// https://music.youtube.com/browse/MPREb_... (ADR-43, ADR-51); ListId is the OLAK5uy_... list id it was derived from (ADR-55).
+type YouTubeLink = { Url: string; ListId: string option }
+
 type ProviderLinks = {
     SpotifyUrl     : string option
     AppleMusicUrl  : string option
     AmazonMusicUrl : string option
     DeezerUrl      : string option
+    YouTube        : YouTubeLink option
 }
 
 /// Stored record. Primary key: Number (unique). Sourced state is derived: LinkfireUrl.IsSome.
@@ -79,23 +91,18 @@ type Record = {
     Title          : string
     Description    : string
     LinkfireUrl    : string option          // Some = Linkfire-sourced; None = direct-sourced
-    SpotifyUrl     : string option
-    AppleMusicUrl  : string option
-    AmazonMusicUrl : string option
-    DeezerUrl      : string option
-    YoutubeMusicUrl : string option         // browse form only: https://music.youtube.com/browse/MPREb_... (ADR-43, ADR-51)
-    YoutubeListId  : string option          // OLAK5uy_... the browse URL was derived from; null when YoutubeMusicUrl is null or direct browse (ADR-55)
+    Links          : ProviderLinks
     LastChecked    : DateTimeOffset option  // meaningful only when LinkfireUrl is Some; always None otherwise
 }
 
-/// Scraped entry before merge. Unchanged from the port. LinkfireUrl and the provider fields are mutually exclusive.
-type CandidateRecord = { ... }   // exactly as in Model.fs today
+/// Scraped entry before merge. LinkfireUrl and the provider links are mutually exclusive.
+type CandidateRecord = { Number: int; Title: string; Description: string; LinkfireUrl: string option; Links: ProviderLinks }
 ```
 
 Invariants (checked by `Core.Validation` for candidates, by `Core.RecordCodec.decode` for stored records):
 - `Number` unique within a set; `Number > 0`.
 - `Title`, `Description` non-blank.
-- Every URL is an absolute `https` URI (ADR-41). `YoutubeMusicUrl`, when set, is the browse form only (ADR-51). `YoutubeListId` is stored with it and is the reuse key (ADR-55).
+- Every URL is an absolute `https` URI (ADR-41). `Links.YouTube.Url`, when stored, is the browse form only (ADR-51). `ListId` is stored with it and is the reuse key (ADR-55). A list id without a URL cannot be represented; only the codec rejects it in the flat JSON (ADR-57).
 - Candidate: exactly one of {`LinkfireUrl` set, at least one provider URL set}.
 - Record: `LinkfireUrl = None` ⇒ `LastChecked = None`.
 
@@ -195,7 +202,7 @@ Where implementations live and how tests substitute them:
 
 ### 5.1 Environment variables vs. files `[Proposed]`
 
-No configuration files. All runtime settings come from environment variables, parsed by the pure `Config.load : command:string -> lookup:(string -> string option) -> Result<AppConfig, string list>`.
+No configuration files. All runtime settings come from environment variables, parsed by the pure `Config.load : lookup:(string -> string option) -> Result<AppConfig, string list>`.
 
 | Variable | Required | Default | Used by | Notes |
 |----------|----------|---------|---------|-------|
@@ -246,24 +253,24 @@ Split of responsibility:
 ## 6. Command dispatch and exit codes (`Program.fs`)
 
 ### 6.1 Argument parsing
-- `discover` → Discover wiring. `resolve` → Resolve wiring. Anything else (including no args) → usage text on stderr, exit 1. `[Proposed]`
+- `discover` → Discover wiring. `resolve` → Resolve wiring. Command text is case-sensitive. An unknown command → the line `unknown command '<text>'`, then the usage line, on stderr, exit 1. No argument or more than one → the usage line only, exit 1. `[Proposed]`
 
 ### 6.2 Wiring per command
 ```
 Program.main argv
   1. command  = parse argv
-  2. config   = Config.load command (Environment.GetEnvironmentVariable)   // Error → log config.error, exit 1
+  2. config   = Config.load lookup   (lookup wraps Environment.GetEnvironmentVariable)   // Error → log config.error, exit 1
   3. clock    = { UtcNow = fun () -> DateTimeOffset.UtcNow }
   4. logger   = ConsoleLogger.create config.LogLevel
   5. store    = GitHubStore.create config.GitHub   (HttpClient with Bearer token, 30 s timeout)
   6. discover → Pipelines.Discover.run { FetchPage = TkkgHttp.fetchPage; Store = store; Clock = clock; Log = logger }
-     resolve  → let resolver = LinkfireBrowser.create config  (lazy browser)
-                try Pipelines.Resolve.run { Store = store; Resolver = resolver; Clock = clock; Log = logger }
-                finally resolver.DisposeAsync()
+     resolve  → let session = LinkfireBrowser.create pacer logger  (lazy browser)
+                Pipelines.Resolve.run { Store = store; Resolver = session.Resolver; Clock = clock; Log = logger }
+                then await session.DisposeAsync(), on every path
   7. outcome → log run.end; exit Outcome.exitCode outcome
 ```
-- Catch-all around step 6: an unexpected exception logs `run.fatal` (exception type and message only) and exits 1. This is the only catch-all in the program.
-- The browser is disposed on every path, including exceptions and stops. `[Proposed]`
+- Catch-all (`guarded`) around steps 5 and 6: the adapters are built, the pipeline runs and the adapters are disposed inside it, so an unexpected exception from any of them logs `run.fatal` (exception type and message only) and exits 1. A failed browser close after the pipeline returned is not one of them (next point). This is the only catch-all in the program.
+- The browser is disposed on every path, including exceptions and stops, and the disposal is awaited. A failed disposal never replaces the pipeline's result; it is added to the terminal event as `dispose_exception` and `dispose_message`. If the pipeline returned an outcome, the run keeps that outcome and its exit code and logs `run.end` at warning: a commit may already be pushed, and exit 1 promises no repository change (spec §6). If the pipeline threw, its exception stays the reported one in `run.fatal`, exit 1. `[Proposed]`
 - Discover never constructs the Linkfire resolver. `[Accepted]` (decision 1/6)
 
 ### 6.3 Outcome and exit codes
@@ -356,7 +363,7 @@ Precedence (first match wins; title/description always taken from the candidate 
 |-----|------------------------------------------|-----------|------------------|
 | 1 | no `e`, `c` present | `Inserted` | from `c`; `LastChecked = None`; provider fields from `c` if direct, else `None` |
 | 2 | `e` present, no `c` | `Deleted` | removed |
-| 3 | `e.LinkfireUrl = Some a`, `c.LinkfireUrl = Some b`, `a <> b` | `ResetForReresolution` | `LinkfireUrl = b`; four provider fields `None`; `LastChecked = None` |
+| 3 | `e.LinkfireUrl = Some a`, `c.LinkfireUrl = Some b`, `a <> b` | `ResetForReresolution` | `LinkfireUrl = b`; all provider links `None` (`Links = Providers.empty`); `LastChecked = None` |
 | 4 | `e.LinkfireUrl = Some _`, `c.LinkfireUrl = None` | `SwitchedToDirect` | `LinkfireUrl = None`; provider fields from `c`; `LastChecked = None` |
 | 5 | `e.LinkfireUrl = None`, `c.LinkfireUrl = Some b` | `SwitchedToLinkfire` | `LinkfireUrl = b`; provider fields `None`; `LastChecked = None` |
 | 6 | both direct, provider fields differ from `c` | `DirectUpdated` | provider fields from `c` |
@@ -402,8 +409,8 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 | `push.ok` | info | both | `commit`, `message` |
 | `push.skip` | info | both | `reason` |
 | `push.conflict` | warning | both | — |
-| `run.end` | info | both | `outcome`, `exit`, and `reason` for `infra_failure` |
-| `run.fatal` | warning | both | `exception` (type name), `message` |
+| `run.end` | info; warning when the browser disposal failed | both | `outcome`, `exit`, and `reason` for `infra_failure`; plus `dispose_exception` (type name) and `dispose_message` when the browser disposal failed after the pipeline returned |
+| `run.fatal` | warning | both | `exception` (type name), `message`; plus `dispose_exception` (type name) and `dispose_message` when the browser disposal also failed after the pipeline threw |
 
 - Debug events are emitted only when `LOG_LEVEL=debug`. The level filter drops any event below `LOG_LEVEL`.
 - `elapsed_ms` on `record.*` is measured from the start of the record's resolve call, so it includes the `LINKFIRE_PAUSE_MS` wait that precedes a navigation. `resolve.navigate` measures the navigation alone.
@@ -448,9 +455,9 @@ Test project: `tests/KassettenWechsler.Linkfire.Tests.fsproj`. Keep `tests/Catal
 |--------|-----------|---------------|
 | `Catalogue.TkkgCatalogue` | fixture (existing) | parse rules, direct vs Linkfire, crawl stop rules, errors, duplicates. Add: `pageUrl` format; text trim. |
 | `Catalogue.LinkfireExtraction` | fixture | the saved Linkfire page at `tests/fixtures/linkfire/` (copy of `/tmp/tkk_lnk.html`); zero items; blank `longdesc` skipped |
-| `Core.Providers` | unit | each provider host; exact host match (evil subdomains, path/query lookalikes, non-https); non-provider hosts match nothing; first match per provider |
+| `Core.Providers` | unit | each provider host; exact host match (evil subdomains, path/query lookalikes, non-https); non-provider hosts match nothing; first match per provider; table guards G2 to G4 (ADR-61) |
 | `Core.Validation` | unit | empty list; bad URL; bad number; Linkfire/direct XOR; duplicate number |
-| `Core.RecordCodec` | unit | round trip; snake_case keys; all keys present with `null`; 2-space indent; trailing LF; rejects duplicate numbers, non-array, bad URL, `LastChecked` on direct record |
+| `Core.RecordCodec` | unit | round trip; snake_case keys; all keys present with `null`; 2-space indent; trailing LF; rejects duplicate numbers, non-array, bad URL, `LastChecked` on direct record; `storedKeys` equal the encoded keys (G1, ADR-61); a fixture written by the codec before ADR-57 to ADR-59 decodes and re-encodes byte-identically |
 | `Core.Reconcile` | unit | one test per `MergeCase` row in §9; precedence (case 3 with metadata change); delete; insert; counts; sorted output |
 | `Core.Resolution` | unit | queue order (nulls first, then time, then number); `applyResolved` keeps fields on `None`; `Retained` kind; merge preserves original order and only changes resolved records |
 | `Config` | unit | missing token; bad repo format; defaults; `Secret` redaction |
@@ -523,6 +530,12 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-54 | `LINKFIRE_PAUSE_MS` is read and validated for `discover` and `resolve` alike (used by the shared pacer). An invalid value is an error for both: no silent fallback | Accepted | §5.1; supersedes the "resolve only" validation and the earlier fallback for `discover` |
 | ADR-55 | Stored `youtube_list_id` (nullable, `OLAK5uy_...`) is written with `youtube_music_url`. A stored browse URL is reused without a request only when its list id equals the current album list id; otherwise the browse ID is looked up again. A 404 for a changed list id clears the stored pair (no null-preservation) | Accepted | youtube_music_design §3.2, §6.1; M1 review |
 | ADR-56 | Classification prefers an album-form YouTube link (browse or album playlist) over other `music.youtube.com` links; the first YouTube link is kept only when none is album-form | Accepted | youtube_music_design §3.1; m3 review |
+| ADR-57 | Provider links are nested: `Record.Links` and `CandidateRecord.Links : ProviderLinks`. The YouTube URL and its list id are one value `ProviderLinks.YouTube : YouTubeLink option` (`{ Url; ListId }`), so a list id without a URL cannot be represented; only the codec rejects it, at the JSON boundary, with today's messages. `YouTubeStep.Derived` carries `YouTubeLink option`; `derive` takes the stored `YouTubeLink option`; `storedDerivation` is removed. No `Map<Provider, _>`. Stored JSON unchanged | Accepted | user decision; provider_links_design §3; amends §3.1 (shape Accepted, OQ-P1) and the ADR-53 signature |
+| ADR-58 | One provider table in `Core.Providers`: public `Provider` union, `Keys` literals, `ProviderSpec` (key, extra keys, hosts, URL rule, `Url` and `Keep` accessors), `spec` (one exhaustive match) and `all` (stored key order). Every "all providers" operation derives from the table, from `Providers.empty`, or from record equality. No reflection in production code. No general `Constants` module | Accepted | user decision; provider_links_design §4 |
+| ADR-59 | `RecordDto` stays flat; its provider attributes use `Core.Providers.Keys`. `RecordCodec.storedKeys` (record keys plus table keys) replaces `requiredKeys`. Per-field mapping exists only in `toDto` and `linksOfDto`. One `Core.Validation.linkErrors` serves candidates and stored records; message texts and order unchanged except that the unreachable candidate orphan-list-id message is removed | Accepted | user decision; provider_links_design §5, §10 |
+| ADR-60 | The YouTube Music host and URL forms are defined once, in `Core.YouTubeMusic` (`Host`, `browseUrl`, `playlistUrl`). The provider table, `Catalogue.YouTubeMusicPage` and `Adapters.YouTubeMusicHttp` use them. Hosts exist only in the provider table | Accepted | user decision; provider_links_design §6 |
+| ADR-61 | Guards for the single definition: FS0025 (incomplete match) is a compile error in `src`. Tests: G1 stored keys equal the encoded keys in order; G2 `Provider` cases equal the table (reflection in tests only); G3 the table owns every `ProviderLinks` slot; G4 hosts are unique and classify into their slot | Accepted | user decision; provider_links_design §9 |
+| ADR-62 | No magic strings. A literal whose meaning is shared or matched elsewhere (log event and field names, env var names, tags, JSON keys, hosts, URLs, selectors, patterns, headers, timeouts) has one named home in the module that owns the concept; a value used by two modules lives in the lower one. No general `Constants` module. Log event and field names live in `Log` (`Log.Event`, `Log.Field`), next to the `Logger` port, and every `Logger.Emit` call and field list uses them; a test pins every name. Closed sets of tags are unions with one name function (`Service`, `SkipReason`, `DropReason`, `LoadStage`). Message sentences built in one place stay inline. Supersedes "Log event names: emit sites" in provider_links_design §4.3 and moves the record keys from `Core.RecordCodec` to `RecordKeys` (`Core/RecordKeys.fs`, compiled right after `Model.fs`, so Model stays types-only). The log `ts` format is `Log.timestampFormat`, separate from the storage format `Core.RecordCodec.timestampFormat` (same value today; the two contracts may change independently). `Config` parses `LOG_LEVEL` with `Log.levelName`, so the accepted values are the logged level names. Command names are literals in `Program.Command`, used by `name`, `tryParse` and the usage line | Accepted | user decision: no magic strings; constants live with their owning module; log names in the log module |
 
 ---
 
@@ -535,6 +548,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | OQ-3 | Superseded: the napster and amazon.de ignore list is removed; provider hosts are exact (ADR-31). | — | None. |
 | OQ-4 | Resolved: the saved Linkfire page is at `/tmp/tkk_lnk.html`. The implementer copies it to `tests/fixtures/linkfire/`. | — | None. |
 | OQ-5 | Resolved: the catalogue retry is removed (ADR-22). Retries may return in a later version. | — | None. |
+| OQ-P1 to OQ-P3 | Provider links (`provider_links_design.md` §12). Answers: P1 yes, nested `Links` and the YouTube pair (ADR-57); P2 yes, `new_spec.md` §2 and §2.1 list all eleven stored keys; P3 no, raw and derived YouTube links share one type for now. | — | Resolved |
 | OQ-Y1 to OQ-Y5 | YouTube Music (`youtube_music_design.md` §10). Answers: Y1 query dropped (ADR-52); Y2 changed page is an error that stops the run (ADR-47, ADR-53); Y3 shared pacer, one extra pause per fetch (ADR-49); Y4 yes, playlist links are derived in Discover too (ADR-50); Y5 codec and validation enforce the browse form (ADR-51). | — | Resolved |
 
 ---

@@ -10,13 +10,45 @@ open System.Threading.Tasks
 open KassettenWechsler.Linkfire
 open Config
 open Ports
+open Outcome
 
 let private apiBase = "https://api.github.com"
+let private acceptMediaType = "application/vnd.github+json"
+let private payloadMediaType = "application/json"
+let private userAgent = "lnkto"
+let private apiVersionHeader = "X-GitHub-Api-Version"
+let private apiVersion = "2022-11-28"
+let private authScheme = "Bearer"
+
+/// Contents API response keys and the values a readable file carries.
+[<Literal>]
+let private TypeKey = "type"
+
+[<Literal>]
+let private EncodingKey = "encoding"
+
+[<Literal>]
+let private ContentKey = "content"
+
+[<Literal>]
+let private ShaKey = "sha"
+
+[<Literal>]
+let private CommitKey = "commit"
+
+[<Literal>]
+let private FileType = "file"
+
+[<Literal>]
+let private Base64Encoding = "base64"
 
 let private contentsUrl (config: GitHubConfig) : string =
     let (RepoRef (owner, name)) = config.Repo
     let encodedPath = config.Path.Split('/') |> Array.map Uri.EscapeDataString |> String.concat "/"
     $"%s{apiBase}/repos/%s{owner}/%s{name}/contents/%s{encodedPath}"
+
+let private readUrl (config: GitHubConfig) : string =
+    $"%s{contentsUrl config}?ref=%s{Uri.EscapeDataString config.Ref}"
 
 let private readStatusError (status: HttpStatusCode) : StoreError =
     match int status with
@@ -26,10 +58,10 @@ let private readStatusError (status: HttpStatusCode) : StoreError =
 
 let private writeStatusError (status: HttpStatusCode) : StoreError =
     match int status with
-    | 404 -> NotFound
-    | 401 | 403 -> Unauthorized
     | 409 -> ShaConflict
-    | code -> Network $"HTTP %i{code}"
+    | _ -> readStatusError status
+
+let private invalidJson = Malformed "response is not valid JSON"
 
 let private jsonString (root: JsonElement) (name: string) : string option =
     match root.TryGetProperty name with
@@ -41,29 +73,29 @@ let private parseContents (body: string) : Result<Snapshot, StoreError> =
     try
         use document = JsonDocument.Parse body
         let root = document.RootElement
-        match jsonString root "type", jsonString root "encoding", jsonString root "content", jsonString root "sha" with
-        | Some "file", Some "base64", Some content, Some sha ->
+        match jsonString root TypeKey, jsonString root EncodingKey, jsonString root ContentKey, jsonString root ShaKey with
+        | Some FileType, Some Base64Encoding, Some content, Some sha ->
             try
                 let text = Encoding.UTF8.GetString(Convert.FromBase64String(content.Replace("\n", "").Replace("\r", "")))
                 match Core.RecordCodec.decode text with
-                | Error errors -> Error (Malformed (String.Join("; ", errors)))
+                | Error errors -> Error (Malformed (joinErrors errors))
                 | Ok records ->
                     let snapshot : Snapshot = { Records = records; BaseSha = sha }
                     Ok snapshot
             with :? FormatException -> Error (Malformed "content is not valid base64")
         | _ -> Error (Malformed "response is not a base64 file")
-    with :? JsonException -> Error (Malformed "response is not valid JSON")
+    with :? JsonException -> Error invalidJson
 
 let private commitSha (body: string) : Result<string, StoreError> =
     try
         use document = JsonDocument.Parse body
-        match document.RootElement.TryGetProperty "commit" with
+        match document.RootElement.TryGetProperty CommitKey with
         | true, commit ->
-            match jsonString commit "sha" with
+            match jsonString commit ShaKey with
             | Some sha -> Ok sha
             | None -> Error (Malformed "response has no commit sha")
         | _ -> Error (Malformed "response has no commit")
-    with :? JsonException -> Error (Malformed "response is not valid JSON")
+    with :? JsonException -> Error invalidJson
 
 /// Sends one REST call and logs it at debug: method, path (no query string), status (null on transport failure).
 /// The Authorization header and response bodies are never logged.
@@ -72,9 +104,9 @@ let private send (client: HttpClient) (log: Logger) (request: HttpRequestMessage
         let stopwatch = System.Diagnostics.Stopwatch.StartNew()
         let logged (status: int option) =
             let statusField = match status with Some code -> I code | None -> Null
-            log.Emit Debug "github.request"
-                [ "method", S request.Method.Method; "path", S request.RequestUri.AbsolutePath
-                  "status", statusField; "elapsed_ms", I (int stopwatch.ElapsedMilliseconds) ]
+            log.Emit Debug Log.Event.GitHubRequest
+                [ Log.Field.Method, S request.Method.Method; Log.Field.Path, S request.RequestUri.AbsolutePath
+                  Log.Field.Status, statusField; Log.Field.ElapsedMs, I (int stopwatch.ElapsedMilliseconds) ]
         try
             let! response = client.SendAsync request
             logged (Some (int response.StatusCode))
@@ -87,7 +119,7 @@ let private send (client: HttpClient) (log: Logger) (request: HttpRequestMessage
 let private read (client: HttpClient) (log: Logger) (config: GitHubConfig) : Task<Result<Snapshot, StoreError>> =
     task {
         try
-            use request = new HttpRequestMessage(HttpMethod.Get, $"%s{contentsUrl config}?ref=%s{Uri.EscapeDataString config.Ref}")
+            use request = new HttpRequestMessage(HttpMethod.Get, readUrl config)
             match! send client log request with
             | Error ex -> return Error (Network (ex.GetType().Name))
             | Ok sent ->
@@ -111,7 +143,7 @@ let private write (client: HttpClient) (log: Logger) (config: GitHubConfig) (req
                        sha = request.BaseSha
                        branch = config.Ref |})
             use httpRequest = new HttpRequestMessage(HttpMethod.Put, contentsUrl config)
-            httpRequest.Content <- new StringContent(payload, Encoding.UTF8, "application/json")
+            httpRequest.Content <- new StringContent(payload, Encoding.UTF8, payloadMediaType)
             match! send client log httpRequest with
             | Error ex -> return Error (Network (ex.GetType().Name))
             | Ok sent ->
@@ -126,12 +158,12 @@ let private write (client: HttpClient) (log: Logger) (config: GitHubConfig) (req
 
 let private createClient (config: GitHubConfig) (handler: HttpMessageHandler) : HttpClient =
     let client = new HttpClient(handler, disposeHandler = false)
-    client.Timeout <- TimeSpan.FromSeconds 30.0
-    client.DefaultRequestHeaders.Accept.ParseAdd "application/vnd.github+json"
-    client.DefaultRequestHeaders.UserAgent.ParseAdd "lnkto"
-    client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28")
+    client.Timeout <- requestTimeout
+    client.DefaultRequestHeaders.Accept.ParseAdd acceptMediaType
+    client.DefaultRequestHeaders.UserAgent.ParseAdd userAgent
+    client.DefaultRequestHeaders.Add(apiVersionHeader, apiVersion)
     let (Secret token) = config.Token
-    client.DefaultRequestHeaders.Authorization <- AuthenticationHeaderValue("Bearer", token)
+    client.DefaultRequestHeaders.Authorization <- AuthenticationHeaderValue(authScheme, token)
     client
 
 /// The handler is owned by the caller, who disposes it on every exit path. Tests pass a fake handler.

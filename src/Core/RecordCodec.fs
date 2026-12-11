@@ -7,21 +7,25 @@ open System.Text.Json
 open System.Text.Json.Serialization
 open KassettenWechsler.Linkfire
 
-let private timestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+/// UTC to the second.
+let timestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+
+/// timestampFormat as people write it, for error messages.
+let private timestampFormatText = timestampFormat.Replace("'", "")
 
 [<CLIMutable>]
 type RecordDto = {
-    [<JsonPropertyName "number">] Number: int
-    [<JsonPropertyName "title">] Title: string
-    [<JsonPropertyName "description">] Description: string
-    [<JsonPropertyName "linkfire_url">] LinkfireUrl: string
-    [<JsonPropertyName "spotify_url">] SpotifyUrl: string
-    [<JsonPropertyName "apple_music_url">] AppleMusicUrl: string
-    [<JsonPropertyName "amazon_music_url">] AmazonMusicUrl: string
-    [<JsonPropertyName "deezer_url">] DeezerUrl: string
-    [<JsonPropertyName "youtube_music_url">] YoutubeMusicUrl: string
-    [<JsonPropertyName "youtube_list_id">] YoutubeListId: string
-    [<JsonPropertyName "last_checked">] LastChecked: string
+    [<JsonPropertyName(RecordKeys.Number)>] Number: int
+    [<JsonPropertyName(RecordKeys.Title)>] Title: string
+    [<JsonPropertyName(RecordKeys.Description)>] Description: string
+    [<JsonPropertyName(RecordKeys.LinkfireUrl)>] LinkfireUrl: string
+    [<JsonPropertyName(Providers.Keys.SpotifyUrl)>] SpotifyUrl: string
+    [<JsonPropertyName(Providers.Keys.AppleMusicUrl)>] AppleMusicUrl: string
+    [<JsonPropertyName(Providers.Keys.AmazonMusicUrl)>] AmazonMusicUrl: string
+    [<JsonPropertyName(Providers.Keys.DeezerUrl)>] DeezerUrl: string
+    [<JsonPropertyName(Providers.Keys.YoutubeMusicUrl)>] YoutubeMusicUrl: string
+    [<JsonPropertyName(Providers.Keys.YoutubeListId)>] YoutubeListId: string
+    [<JsonPropertyName(RecordKeys.LastChecked)>] LastChecked: string
 }
 
 let private options =
@@ -37,12 +41,12 @@ let private toDto (r: Record) : RecordDto =
       Title = r.Title
       Description = r.Description
       LinkfireUrl = Option.toObj r.LinkfireUrl
-      SpotifyUrl = Option.toObj r.SpotifyUrl
-      AppleMusicUrl = Option.toObj r.AppleMusicUrl
-      AmazonMusicUrl = Option.toObj r.AmazonMusicUrl
-      DeezerUrl = Option.toObj r.DeezerUrl
-      YoutubeMusicUrl = Option.toObj r.YoutubeMusicUrl
-      YoutubeListId = Option.toObj r.YoutubeListId
+      SpotifyUrl = Option.toObj r.Links.SpotifyUrl
+      AppleMusicUrl = Option.toObj r.Links.AppleMusicUrl
+      AmazonMusicUrl = Option.toObj r.Links.AmazonMusicUrl
+      DeezerUrl = Option.toObj r.Links.DeezerUrl
+      YoutubeMusicUrl = r.Links.YouTube |> Option.map _.Url |> Option.toObj
+      YoutubeListId = r.Links.YouTube |> Option.bind _.ListId |> Option.toObj
       LastChecked = r.LastChecked |> Option.map formatTimestamp |> Option.toObj }
 
 let private parseTimestamp (text: string) : DateTimeOffset option =
@@ -52,22 +56,33 @@ let private parseTimestamp (text: string) : DateTimeOffset option =
 
 let private optionalUrl (value: string) : string option = Option.ofObj value
 
+/// Total over any DTO: a list id without a URL is dropped here and reported by recordErrors.
+let private linksOfDto (dto: RecordDto) : ProviderLinks =
+    { SpotifyUrl = optionalUrl dto.SpotifyUrl
+      AppleMusicUrl = optionalUrl dto.AppleMusicUrl
+      AmazonMusicUrl = optionalUrl dto.AmazonMusicUrl
+      DeezerUrl = optionalUrl dto.DeezerUrl
+      YouTube = optionalUrl dto.YoutubeMusicUrl |> Option.map (fun url -> { Url = url; ListId = Option.ofObj dto.YoutubeListId }) }
+
 let private recordErrors (index: int) (dto: RecordDto) : string list * Record option =
     let label = $"record %i{index}"
+    let links = linksOfDto dto
+    // The only check for a list id without a URL: the model cannot hold one, only the flat JSON can.
+    let orphanErrors =
+        if not (isNull dto.YoutubeListId) && isNull dto.YoutubeMusicUrl then
+            Core.Validation.listIdErrors label (Some dto.YoutubeListId)
+            @ [ $"%s{label}: %s{Providers.Keys.YoutubeListId} is set without %s{Providers.Keys.YoutubeMusicUrl}" ]
+        else []
     let errors =
-        [ if dto.Number <= 0 then $"%s{label}: number must be positive"
-          if String.IsNullOrWhiteSpace dto.Title then $"%s{label}: title is blank"
-          if String.IsNullOrWhiteSpace dto.Description then $"%s{label}: description is blank"
-          for (name, url) in [ "linkfire_url", dto.LinkfireUrl; "spotify_url", dto.SpotifyUrl; "apple_music_url", dto.AppleMusicUrl; "amazon_music_url", dto.AmazonMusicUrl; "deezer_url", dto.DeezerUrl ] do
-              if not (isNull url) && not (Core.Validation.isHttpsUrl url) then $"%s{label}: %s{name} is not an absolute https URL"
-          if not (isNull dto.YoutubeMusicUrl) && not (Core.YouTubeMusic.isBrowseUrl dto.YoutubeMusicUrl) then $"%s{label}: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_..."
-          if not (isNull dto.YoutubeListId) && not (Core.YouTubeMusic.isAlbumListId dto.YoutubeListId) then $"%s{label}: youtube_list_id must be an album list id OLAK5uy_..."
-          if not (isNull dto.YoutubeListId) && isNull dto.YoutubeMusicUrl then $"%s{label}: youtube_list_id is set without youtube_music_url" ]
+        Core.Validation.shapeErrors label dto.Number dto.Title dto.Description
+        @ Core.Validation.httpsUrlErrors label RecordKeys.LinkfireUrl (optionalUrl dto.LinkfireUrl)
+        @ Core.Validation.linkErrors label links
+        @ orphanErrors
     let lastChecked = Option.ofObj dto.LastChecked |> Option.map parseTimestamp
     let timestampErrors =
         match lastChecked with
-        | Some None -> [ $"%s{label}: last_checked is not a yyyy-MM-ddTHH:mm:ssZ timestamp" ]
-        | Some (Some _) when isNull dto.LinkfireUrl -> [ $"%s{label}: last_checked is set on a direct-sourced record" ]
+        | Some None -> [ $"%s{label}: %s{RecordKeys.LastChecked} is not a %s{timestampFormatText} timestamp" ]
+        | Some (Some _) when isNull dto.LinkfireUrl -> [ $"%s{label}: %s{RecordKeys.LastChecked} is set on a direct-sourced record" ]
         | _ -> []
     match errors @ timestampErrors with
     | [] ->
@@ -76,24 +91,22 @@ let private recordErrors (index: int) (dto: RecordDto) : string list * Record op
               Title = dto.Title
               Description = dto.Description
               LinkfireUrl = optionalUrl dto.LinkfireUrl
-              SpotifyUrl = optionalUrl dto.SpotifyUrl
-              AppleMusicUrl = optionalUrl dto.AppleMusicUrl
-              AmazonMusicUrl = optionalUrl dto.AmazonMusicUrl
-              DeezerUrl = optionalUrl dto.DeezerUrl
-              YoutubeMusicUrl = optionalUrl dto.YoutubeMusicUrl
-              YoutubeListId = Option.ofObj dto.YoutubeListId
+              Links = links
               LastChecked = lastChecked |> Option.flatten }
         [], Some record
     | errors -> errors, None
 
-let private requiredKeys =
-    [ "number"; "title"; "description"; "linkfire_url"; "spotify_url"; "apple_music_url"; "amazon_music_url"; "deezer_url"; "youtube_music_url"; "youtube_list_id"; "last_checked" ]
+/// Every key of a stored record, in output order. RecordDto declares the same keys in the same order (guard test G1).
+let storedKeys : string list =
+    [ RecordKeys.Number; RecordKeys.Title; RecordKeys.Description; RecordKeys.LinkfireUrl ]
+    @ (Providers.all |> List.collect (fun s -> s.Key :: s.ExtraKeys))
+    @ [ RecordKeys.LastChecked ]
 
 /// A stored record must carry every key, nullable ones included as explicit null. Non-object elements are left to deserialisation.
 let private missingKeys (index: int) (element: JsonElement) : string list =
     if element.ValueKind <> JsonValueKind.Object then []
     else
-        requiredKeys
+        storedKeys
         |> List.filter (fun key -> not (fst (element.TryGetProperty key)))
         |> List.map (fun key -> $"record %i{index}: key '%s{key}' is missing")
 
@@ -120,7 +133,7 @@ let decode (text: string) : Result<Record list, string list> =
                 else recordErrors i dto)
             |> Array.toList
         let records = results |> List.choose snd
-        let errors = (results |> List.collect fst) @ (records |> List.countBy _.Number |> List.filter (fun (_, n) -> n > 1) |> List.map (fun (n, _) -> $"duplicate number %i{n}"))
+        let errors = (results |> List.collect fst) @ Core.Validation.duplicateNumberErrors (records |> List.map _.Number)
         if errors.IsEmpty then Ok records else Error errors
 
 /// Serialises the records in the given order: a JSON array, 2-space indent, all keys present, LF, trailing newline.

@@ -8,7 +8,8 @@ open Outcome
 open Core.Reconcile
 open Pipelines.YouTubeStep
 
-let private caseField (c: MergeCase) : string =
+/// The field name of a merge case in discovery.diff, and its value in discover.reconcile.
+let caseField (c: MergeCase) : string =
     match c with
     | Inserted -> "inserted"
     | Deleted -> "deleted"
@@ -28,66 +29,58 @@ let private commitMessage (cases: Map<MergeCase, int>) : string =
         + count DirectUpdated + count MetadataUpdated
     $"discovery: %i{added} added, %i{updated} updated, %i{removed} removed"
 
-let private millisecondsBetween (start: DateTimeOffset) (finish: DateTimeOffset) : int =
-    int (finish - start).TotalMilliseconds
-
 /// Turns each direct candidate's YouTube link into a browse URL. Stops at the first failure; nothing is written then.
 let private deriveYouTube (ports: DiscoverPorts) (stored: Record list) (entries: CandidateRecord list) : Task<Result<CandidateRecord list, string>> =
     let log = ports.Log.Emit
-    let storedPair (number: int) = stored |> List.tryFind (fun r -> r.Number = number) |> Option.bind storedDerivation
+    let storedLink (number: int) = stored |> List.tryFind (fun r -> r.Number = number) |> Option.bind _.Links.YouTube
     let rec step (remaining: CandidateRecord list) (acc: CandidateRecord list) (consecutiveNotFound: int) =
         task {
             match remaining with
             | [] -> return Ok (List.rev acc)
             | candidate :: rest ->
-                match! derive ports.YouTube candidate.Number consecutiveNotFound (storedPair candidate.Number) candidate.YoutubeMusicUrl with
+                match! derive ports.YouTube candidate.Number consecutiveNotFound (storedLink candidate.Number) (candidate.Links.YouTube |> Option.map _.Url) with
                 | Error error ->
-                    log Warning "discover.youtube_fail"
-                        [ "number", I candidate.Number; "kind", S (resolveErrorKind error)
-                          "status", (match resolveErrorStatus error with Some s -> I s | None -> Null)
-                          "detail", (match resolveErrorDetail error with Some d -> S d | None -> Null) ]
+                    log Warning Log.Event.DiscoverYouTubeFail
+                        [ Log.Field.Number, I candidate.Number; Log.Field.Kind, S (resolveErrorKind error)
+                          Log.Field.Status, (match resolveErrorStatus error with Some s -> I s | None -> Null)
+                          Log.Field.Detail, (match resolveErrorDetail error with Some d -> S d | None -> Null) ]
                     return Error (youtubeErrorText error)
                 | Ok (derivation, notFound) ->
-                    let url, listId =
+                    let youtube =
                         match derivation with
-                        | Derived (browse, listId) -> browse, listId
+                        | Derived link -> link
                         | Skipped reason ->
-                            log Info "discover.youtube_skip" [ "number", I candidate.Number; "reason", S reason ]
-                            None, None
+                            log Info Log.Event.DiscoverYouTubeSkip [ Log.Field.Number, I candidate.Number; Log.Field.Reason, S (Core.YouTubeMusic.dropReasonName reason) ]
+                            None
                         | NotFound ->
-                            log Warning "discover.youtube_unresolved" [ "number", I candidate.Number; "reason", S "not_found" ]
-                            None, None
-                    return! step rest ({ candidate with YoutubeMusicUrl = url; YoutubeListId = listId } :: acc) notFound
+                            log Warning Log.Event.DiscoverYouTubeUnresolved [ Log.Field.Number, I candidate.Number; Log.Field.Reason, S NotFoundReason ]
+                            None
+                    return! step rest ({ candidate with Links.YouTube = youtube } :: acc) notFound
         }
     step entries [] 0
 
 let run (ports: DiscoverPorts) : Task<RunOutcome> =
     task {
         let log = ports.Log.Emit
-        let pageStarted = ref (ports.Clock.UtcNow())
-        let fetchTimed (index: int) =
-            pageStarted.Value <- ports.Clock.UtcNow()
-            ports.FetchPage index
         let observePage (page: Catalogue.TkkgCatalogue.PageReport) =
-            let elapsed = millisecondsBetween pageStarted.Value (ports.Clock.UtcNow())
-            log Debug "catalogue.page"
-                [ "page", I page.Page; "url", S page.Url; "entries", I page.Entries
-                  "errors", I page.Errors; "elapsed_ms", I elapsed ]
+            log Debug Log.Event.CataloguePage
+                [ Log.Field.Page, I page.Page; Log.Field.Url, S page.Url; Log.Field.Entries, I page.Entries
+                  Log.Field.Errors, I page.Errors; Log.Field.ElapsedMs, I page.ElapsedMs ]
             for skipped in page.Skipped do
-                log Info "discover.skip"
-                    [ "number", (match skipped.Number with Some n -> I n | None -> Null); "title", S skipped.Title ]
-        match! Catalogue.TkkgCatalogue.crawlObserved observePage fetchTimed with
+                log Info Log.Event.DiscoverSkip
+                    [ Log.Field.Number, (match skipped.Number with Some n -> I n | None -> Null); Log.Field.Title, S skipped.Title ]
+        match! Catalogue.TkkgCatalogue.crawlObserved ports.Clock.UtcNow observePage ports.FetchPage with
         | Error errors ->
-            log Warning "discover.crawl.fail" [ "errors", I errors.Length; "messages", S (String.Join("; ", errors)) ]
-            return InfraFailure (String.Join("; ", errors))
+            log Warning Log.Event.DiscoverCrawlFail [ Log.Field.Errors, I errors.Length; Log.Field.Messages, S (joinErrors errors) ]
+            return InfraFailure (joinErrors errors)
         | Ok [] ->
-            log Info "discover.crawl.ok" [ "entries", I 0 ]
-            log Warning "discover.validate.fail" [ "errors", S Core.Validation.emptyCatalogueMessage ]
+            log Info Log.Event.DiscoverCrawlOk [ Log.Field.Entries, I 0 ]
+            log Warning Log.Event.DiscoverValidateFail [ Log.Field.Errors, S Core.Validation.emptyCatalogueMessage ]
             return InfraFailure Core.Validation.emptyCatalogueMessage
         | Ok entries ->
-            log Info "discover.crawl.ok" [ "entries", I entries.Length ]
+            log Info Log.Event.DiscoverCrawlOk [ Log.Field.Entries, I entries.Length ]
             for entry in entries do
-                log Debug "discover.entry" [ "number", I entry.Number; "title", S entry.Title ]
+                log Debug Log.Event.DiscoverEntry [ Log.Field.Number, I entry.Number; Log.Field.Title, S entry.Title ]
             match! ports.Store.Read () with
             | Error error -> return InfraFailure (storeErrorText error)
             | Ok snapshot ->
@@ -96,19 +89,19 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                 | Ok derived ->
                     match Core.Validation.candidates derived with
                     | Error errors ->
-                        log Warning "discover.validate.fail" [ "errors", S (String.Join("; ", errors)) ]
-                        return InfraFailure (String.Join("; ", errors))
+                        log Warning Log.Event.DiscoverValidateFail [ Log.Field.Errors, S (joinErrors errors) ]
+                        return InfraFailure (joinErrors errors)
                     | Ok candidates ->
                         let reconciliation = Core.Reconcile.reconcile snapshot.Records candidates
                         for (number, mergeCase) in reconciliation.Decisions do
-                            log Debug "discover.reconcile" [ "number", I number; "case", S (caseField mergeCase) ]
-                        log Info "discovery.diff" [ for c in allCases -> caseField c, I (Map.find c reconciliation.Cases) ]
+                            log Debug Log.Event.DiscoverReconcile [ Log.Field.Number, I number; Log.Field.Case, S (caseField mergeCase) ]
+                        log Info Log.Event.DiscoveryDiff [ for c in allCases -> caseField c, I (Map.find c reconciliation.Cases) ]
                         let deleted = reconciliation.Decisions |> List.filter (fun (_, c) -> c = Deleted) |> List.map fst
                         if not deleted.IsEmpty then
-                            log Info "discover.delete" [ "numbers", S (String.Join(",", deleted)) ]
+                            log Info Log.Event.DiscoverDelete [ Log.Field.Numbers, S (Log.listValue deleted) ]
                         let changed = reconciliation.Cases |> Map.exists (fun c n -> c <> Unchanged && n > 0)
                         if not changed then
-                            log Info "push.skip" [ "reason", S "no changes" ]
+                            log Info Log.Event.PushSkip [ Log.Field.Reason, S (skipReasonName NoChanges) ]
                             return CleanNoOp
                         else
                             let message = commitMessage reconciliation.Cases
@@ -118,10 +111,10 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                                   Message = message }
                             match! ports.Store.Write request with
                             | Ok commit ->
-                                log Info "push.ok" [ "commit", S commit; "message", S message ]
+                                log Info Log.Event.PushOk [ Log.Field.Commit, S commit; Log.Field.Message, S message ]
                                 return Pushed commit
                             | Error ShaConflict ->
-                                log Warning "push.conflict" []
+                                log Warning Log.Event.PushConflict []
                                 return InfraFailure (storeErrorText ShaConflict)
                             | Error error -> return InfraFailure (storeErrorText error)
     }

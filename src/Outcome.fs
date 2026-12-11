@@ -1,6 +1,10 @@
 module Outcome
 
+open System
 open Ports
+
+/// One text for a list of error messages, as logged and as carried by InfraFailure and Malformed.
+let joinErrors (errors: string list) : string = String.Join("; ", errors)
 
 type RunOutcome =
     | Pushed of commit: string
@@ -8,6 +12,16 @@ type RunOutcome =
     | StoppedPushed of commit: string * reason: ResolveError
     | StoppedFirst of reason: ResolveError
     | InfraFailure of message: string
+
+/// Why a run wrote nothing. Its name is the `reason` of push.skip.
+type SkipReason =
+    | NoChanges
+    | QueueEmpty
+
+let skipReasonName (reason: SkipReason) : string =
+    match reason with
+    | NoChanges -> "no changes"
+    | QueueEmpty -> "queue empty"
 
 let exitCode (outcome: RunOutcome) : int =
     match outcome with
@@ -32,6 +46,13 @@ let storeErrorText (error: StoreError) : string =
     | Unauthorized -> "GitHub rejected the request (401/403)"
     | Network detail -> $"GitHub request failed: %s{detail}"
     | Malformed detail -> $"records file is malformed: %s{detail}"
+
+/// The error for an HTTP error status (400 and up); None below 400. Shared by the Linkfire and YouTube Music adapters.
+let statusError (status: int) : ResolveError option =
+    if status = 401 || status = 403 || status = 429 then Some (Blocked status)
+    elif status >= 500 then Some (ServerError status)
+    elif status >= 400 then Some (ClientError status)
+    else None
 
 let resolveErrorKind (error: ResolveError) : string =
     match error with
@@ -65,9 +86,8 @@ let youtubeErrorText (error: ResolveError) : string =
     | Timeout _ -> "YouTube Music did not respond in time"
     | ServerError status -> $"YouTube Music server error (HTTP %i{status})"
     | ClientError status -> $"YouTube Music client error (HTTP %i{status})"
-    | YouTubeUnresolved detail -> $"YouTube Music page could not be read: %s{detail}"
     | Extraction detail -> $"YouTube Music page could not be extracted: %s{detail}"
-    | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"
+    | YouTubeUnresolved _ | BrowserUnavailable _ -> resolveErrorText error
 
 /// Cause text for logs. Only failures that carry a cause have one; HTTP status errors are described by their status.
 let resolveErrorDetail (error: ResolveError) : string option =

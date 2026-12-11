@@ -1,0 +1,54 @@
+[
+  {
+    "number": 1,
+    "title": "TKKG Folge 1 – „Die Jagd nach den Millionendieben“",
+    "description": "Zitat \"innen\", Backslash \\ und <b>&amp;</b> 'Apostroph' – Umlaute äöüß \uD83C\uDFA7",
+    "linkfire_url": "https://linkfire.com/tkkg-1",
+    "spotify_url": "https://open.spotify.com/album/s1?si=a&utm=b",
+    "apple_music_url": "https://music.apple.com/de/album/a1",
+    "amazon_music_url": "https://music.amazon.de/albums/m1",
+    "deezer_url": "https://www.deezer.com/album/d1",
+    "youtube_music_url": "https://music.youtube.com/browse/MPREb_la82gzBUhXv",
+    "youtube_list_id": "OLAK5uy_kRv2ylSZJaIBFdf3ZPqKMeBadFqVg8BBE",
+    "last_checked": "2026-08-01T10:15:30Z"
+  },
+  {
+    "number": 2,
+    "title": "Nie aufgelöst",
+    "description": "Linkfire, noch ohne Links",
+    "linkfire_url": "https://linkfire.com/tkkg-2",
+    "spotify_url": null,
+    "apple_music_url": null,
+    "amazon_music_url": null,
+    "deezer_url": null,
+    "youtube_music_url": null,
+    "youtube_list_id": null,
+    "last_checked": null
+  },
+  {
+    "number": 100,
+    "title": "Direkt",
+    "description": "Direkt, YouTube ohne Listen-ID",
+    "linkfire_url": null,
+    "spotify_url": null,
+    "apple_music_url": "https://geo.music.apple.com/de/album/a100",
+    "amazon_music_url": null,
+    "deezer_url": null,
+    "youtube_music_url": "https://music.youtube.com/browse/MPREb_abc-_9",
+    "youtube_list_id": null,
+    "last_checked": null
+  },
+  {
+    "number": 241,
+    "title": "TKKG Folge 241",
+    "description": "Das Rätsel der Gruselvilla",
+    "linkfire_url": "https://linkfire.com/tkkg-241",
+    "spotify_url": "https://open.spotify.com/album/s241",
+    "apple_music_url": null,
+    "amazon_music_url": "https://music.amazon.com/albums/m241",
+    "deezer_url": null,
+    "youtube_music_url": "https://music.youtube.com/browse/MPREb_241",
+    "youtube_list_id": "OLAK5uy_241",
+    "last_checked": "2026-10-05T23:59:59Z"
+  }
+]

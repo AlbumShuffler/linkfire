@@ -23,6 +23,19 @@ type GitHubStore = {
 /// Page index (0-based) -> raw HTML of the TKKG listing page, or an error text. No retries.
 type CatalogueFetch = int -> Task<Result<string, string>>
 
+/// The external service a resolve step called. Its name is the `stage` and `target` value in logs.
+[<RequireQualifiedAccess>]
+type Service =
+    | Linkfire
+    | YouTube
+
+[<RequireQualifiedAccess>]
+module Service =
+    let name (service: Service) : string =
+        match service with
+        | Service.Linkfire -> "linkfire"
+        | Service.YouTube -> "youtube"
+
 type ResolveError =
     | Blocked of status: int
     | Timeout of detail: string       // exception type and message, with the stage that failed

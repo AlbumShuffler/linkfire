@@ -67,8 +67,8 @@ The matched token is returned whole (`MPREb_…`, prefix included).
 
 ### 3.1 Model `[Accepted]` D1 (`Model.fs`, `Core/Providers.fs`)
 
-- `ProviderLinks`, `Record`, `CandidateRecord`: add `YoutubeMusicUrl : string option`, placed after `DeezerUrl`.
-- `ProviderLinks`, `Record`, `CandidateRecord`: add `YoutubeListId : string option` after `YoutubeMusicUrl` (D5, ADR-55). It is not a provider link; it is the album list id the browse URL was derived from.
+- `ProviderLinks`: add `YouTube : YouTubeLink option` after `DeezerUrl`, with `YouTubeLink = { Url: string; ListId: string option }`. `Record` and `CandidateRecord` hold the links nested as `Links : ProviderLinks` (amended by ADR-57; this replaced the flat `YoutubeMusicUrl` and `YoutubeListId` fields).
+- `ListId` is not a provider link; it is the album list id the browse URL was derived from (D5, ADR-55). It exists only together with a URL.
 - `Core.Providers.classify` gains the `music.youtube.com` host. It keeps an album-form URL (browse or album playlist, `Core.YouTubeMusic.normalise` not `Dropped`) if one exists, otherwise the first `music.youtube.com` URL in any form (ADR-56). So a watch link listed before the album link does not hide it. Normalisation (§2.2) happens after classification, in a separate pure step (§6.5). Classification never decides the stored form.
 
 ### 3.2 Stored JSON `[Accepted]` D1
@@ -86,8 +86,8 @@ Key order in the output is the declaration order of `RecordDto`. The new propert
 
 ### 3.3 Codec and validation `[Proposed]` (ADR-51)
 
-- `Core/RecordCodec.fs`: add `[<JsonPropertyName "youtube_music_url">] YoutubeMusicUrl: string` and `[<JsonPropertyName "youtube_list_id">] YoutubeListId: string` after `DeezerUrl`; add both keys to `requiredKeys` (eleven keys); add the URL to the https check list.
-- A non-null `youtube_list_id` must match `^OLAK5uy_[A-Za-z0-9_-]+$` and requires a non-null `youtube_music_url`. Violation: one error per record.
+- `Core/RecordCodec.fs`: add `[<JsonPropertyName "youtube_music_url">] YoutubeMusicUrl: string` and `[<JsonPropertyName "youtube_list_id">] YoutubeListId: string` after `DeezerUrl`; add both keys to `requiredKeys` (eleven keys); add the URL to the https check list. Since ADR-59 these are `RecordCodec.storedKeys` and `Core.Validation.linkErrors`.
+- A non-null `youtube_list_id` must match `^OLAK5uy_[A-Za-z0-9_-]+$` and requires a non-null `youtube_music_url`. Violation: one error per broken rule, so a malformed list id without a URL gives two.
 - **Extra rule, beyond "same strictness" (D1):** a non-null `youtube_music_url` must match the canonical browse form `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. Violation: `record N: youtube_music_url must be a browse URL https://music.youtube.com/browse/MPREb_…`. Reason: the only form the consumer (tools) can use is the browse form, and a playlist value must never reach the store. The other provider fields have no such check. `[Open]` OQ-Y5: confirm this exception to "same strictness".
 - `Core/Validation.fs`: the candidate `youtube_music_url` gets the same browse-form check. The candidate source rule (exactly one of Linkfire or at least one provider URL) counts YouTube as a provider. `youtube_list_id` is not a provider and is not counted; candidates get it from Discover's derivation (§5).
 
@@ -106,13 +106,13 @@ Key order in the output is the declaration order of `RecordDto`. The new propert
 
 ## 4. Reconciliation `[Proposed]` (ADR-05 unchanged)
 
-`Core/Reconcile.fs` treats `YoutubeMusicUrl` as a fifth provider field everywhere the four existing ones are handled. `YoutubeListId` travels with it (D5):
+`Core/Reconcile.fs` treats the YouTube slot as a fifth provider slot. Its list id travels with it (D5). Since ADR-57 the rules follow from `Links` as a whole:
 
 | Function / rule | Change |
 |-----------------|--------|
-| `providersOf`, `fromCandidate`, `withProviders` | Include the YouTube field and `YoutubeListId` |
-| `providersDiffer` (case 6, `DirectUpdated`) | Compares the YouTube field and `YoutubeListId` |
-| `ResetForReresolution` (case 3) | Clears the YouTube field and `YoutubeListId` with the other four |
+| `providersOf`, `fromCandidate` | Copy `Links`, the YouTube URL and its list id included |
+| Case 6, `DirectUpdated` | `e.Links <> c.Links`: compares the YouTube URL and its list id |
+| `ResetForReresolution` (case 3) | `Links = Providers.empty`: clears the YouTube pair with the other four |
 | `MetadataUpdated`, `Unchanged` | Keep the stored values |
 
 Behaviour on Discover-supplied values is in §5.
@@ -147,6 +147,7 @@ Stage R3 of `Pipelines/Resolve.fs` gets one extra step after the Linkfire call s
 4. applyResolved (null-preservation over five provider fields; the YouTube field and its list id count as one pair)
 ```
 
+- `derive` takes the stored `YouTubeLink option` and returns `Derived of YouTubeLink option` (ADR-57, amends the ADR-53 signature). A stored link is reused only when it is `Some { Url = u; ListId = Some id }` and `id` equals the current list id.
 - The reuse key is the list id (ADR-55). A stored record that has a URL but no list id is never reused: it is looked up once and gets its list id written. A changed list id is looked up again.
 - A stored non-null browse URL is therefore not refetched while its list id is unchanged (ADR-48). A changed Linkfire link already triggers the reset in §4.
 - A 404 for a changed list id clears the stored pair. The stored value belongs to the other album, so null-preservation must not keep it.
@@ -190,7 +191,7 @@ On a stop, the current record is not resolved, so it keeps its old values. Earli
 
 | Module | Compile position | Contents |
 |--------|------------------|----------|
-| `Core/YouTubeMusic.fs` (new) | after `Core/Providers.fs` | `type Normalised = Browse of url \| AlbumPlaylist of listId \| Dropped of reason`; `normalise : string -> Normalised` (§2.2); `browseUrl : string -> string` |
+| `Core/YouTubeMusic.fs` (new) | before `Core/Providers.fs` | `Host`; `type Normalised = Browse of url \| AlbumPlaylist of listId \| Dropped of reason`; `normalise : string -> Normalised` (§2.2); `browseUrl : string -> string`; `playlistUrl : string -> string` (ADR-60) |
 | `Catalogue/YouTubeMusicPage.fs` (new) | after `Catalogue/LinkfireExtraction.fs` | `browseIdOf` (§2.3) |
 
 ---

@@ -7,7 +7,7 @@ open System.Text.RegularExpressions
 let private linkTagPattern = Regex(@"<link\b[^<>]*>", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant)
 let private canonicalPattern = Regex(@"\brel\s*=\s*""canonical""", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant)
 let private hrefPattern = Regex(@"\bhref\s*=\s*""([^""]*)""", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant)
-let private browseIdPattern = Regex(@"MPREb_[A-Za-z0-9_-]+", RegexOptions.CultureInvariant)
+let private browseIdPattern = Regex(Core.YouTubeMusic.browseIdRegex, RegexOptions.CultureInvariant)
 
 let private canonicalHrefs (html: string) : string list =
     linkTagPattern.Matches html
@@ -50,7 +50,7 @@ let private isWholeToken (html: string) (index: int) (length: int) : bool =
 /// from a single foreign one on the same page; the fixture's token sits in the album's own browseEndpoint, but nothing
 /// structural proves that for every page.
 let browseIdOf (albumListId: string) (html: string) : Result<string, string> =
-    let expected = $"https://music.youtube.com/playlist?list=%s{albumListId}"
+    let expected = Core.YouTubeMusic.playlistUrl albumListId
     match canonicalHrefs html with
     | [ href ] when href = expected ->
         let tokens =

@@ -17,7 +17,7 @@ let ``an album playlist link yields its OLAK5uy list id and ignores tracking par
 
 [<Fact>]
 let ``playlists that are not album playlists are dropped`` () =
-    let dropped = Dropped "unsupported_form"
+    let dropped = Dropped UnsupportedForm
     normalise "https://music.youtube.com/playlist?list=PLabc123" |> should equal dropped
     normalise "https://music.youtube.com/playlist" |> should equal dropped
     normalise "https://music.youtube.com/playlist?list=OLAK5uy_a&list=OLAK5uy_b" |> should equal dropped
@@ -25,7 +25,7 @@ let ``playlists that are not album playlists are dropped`` () =
 
 [<Fact>]
 let ``other paths and malformed browse ids are dropped`` () =
-    let dropped = Dropped "unsupported_form"
+    let dropped = Dropped UnsupportedForm
     normalise "https://music.youtube.com/watch?v=abc" |> should equal dropped
     normalise "https://music.youtube.com/channel/UC123" |> should equal dropped
     normalise "https://music.youtube.com/browse/UC123" |> should equal dropped
@@ -34,7 +34,7 @@ let ``other paths and malformed browse ids are dropped`` () =
 
 [<Fact>]
 let ``non https and other hosts are dropped`` () =
-    let dropped = Dropped "unsupported_form"
+    let dropped = Dropped UnsupportedForm
     normalise "http://music.youtube.com/browse/MPREb_abc" |> should equal dropped
     normalise "https://www.youtube.com/browse/MPREb_abc" |> should equal dropped
     normalise "https://music.youtube.com.evil.net/browse/MPREb_abc" |> should equal dropped

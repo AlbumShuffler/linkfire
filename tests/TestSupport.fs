@@ -74,9 +74,5 @@ let stored (number: int) (title: string) (linkfireUrl: string option) (lastCheck
       Title = title
       Description = $"Beschreibung {number}"
       LinkfireUrl = linkfireUrl
-      SpotifyUrl = None
-      AppleMusicUrl = None
-      AmazonMusicUrl = None
-      DeezerUrl = None
-      YoutubeMusicUrl = None; YoutubeListId = None
+      Links = { SpotifyUrl = None; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
       LastChecked = lastChecked }

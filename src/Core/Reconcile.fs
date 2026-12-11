@@ -18,35 +18,15 @@ let allCases =
     [ Inserted; Deleted; ResetForReresolution; SwitchedToDirect; SwitchedToLinkfire; DirectUpdated; MetadataUpdated; Unchanged ]
 
 let private providersOf (c: CandidateRecord) : ProviderLinks =
-    if c.LinkfireUrl.IsSome then
-        { ProviderLinks.SpotifyUrl = None; ProviderLinks.AppleMusicUrl = None; ProviderLinks.AmazonMusicUrl = None; ProviderLinks.DeezerUrl = None; ProviderLinks.YoutubeMusicUrl = None; ProviderLinks.YoutubeListId = None }
-    else
-        { ProviderLinks.SpotifyUrl = c.SpotifyUrl; ProviderLinks.AppleMusicUrl = c.AppleMusicUrl; ProviderLinks.AmazonMusicUrl = c.AmazonMusicUrl; ProviderLinks.DeezerUrl = c.DeezerUrl; ProviderLinks.YoutubeMusicUrl = c.YoutubeMusicUrl; ProviderLinks.YoutubeListId = c.YoutubeListId }
-
-let private withProviders (links: ProviderLinks) (r: Record) : Record =
-    { r with SpotifyUrl = links.SpotifyUrl; AppleMusicUrl = links.AppleMusicUrl; AmazonMusicUrl = links.AmazonMusicUrl; DeezerUrl = links.DeezerUrl; YoutubeMusicUrl = links.YoutubeMusicUrl; YoutubeListId = links.YoutubeListId }
+    if c.LinkfireUrl.IsSome then Core.Providers.empty else c.Links
 
 let private fromCandidate (c: CandidateRecord) : Record =
-    let links = providersOf c
     { Number = c.Number
       Title = c.Title
       Description = c.Description
       LinkfireUrl = c.LinkfireUrl
-      SpotifyUrl = links.SpotifyUrl
-      AppleMusicUrl = links.AppleMusicUrl
-      AmazonMusicUrl = links.AmazonMusicUrl
-      DeezerUrl = links.DeezerUrl
-      YoutubeMusicUrl = links.YoutubeMusicUrl
-      YoutubeListId = links.YoutubeListId
+      Links = providersOf c
       LastChecked = None }
-
-let private providersDiffer (e: Record) (c: CandidateRecord) : bool =
-    e.SpotifyUrl <> c.SpotifyUrl
-    || e.AppleMusicUrl <> c.AppleMusicUrl
-    || e.AmazonMusicUrl <> c.AmazonMusicUrl
-    || e.DeezerUrl <> c.DeezerUrl
-    || e.YoutubeMusicUrl <> c.YoutubeMusicUrl
-    || e.YoutubeListId <> c.YoutubeListId
 
 let private metadataDiffers (e: Record) (c: CandidateRecord) : bool =
     e.Title <> c.Title || e.Description <> c.Description
@@ -61,23 +41,14 @@ let reconcileOne (existing: Record option) (candidate: CandidateRecord option) :
         let withMetadata (r: Record) = { r with Title = c.Title; Description = c.Description }
         match e.LinkfireUrl, c.LinkfireUrl with
         | Some a, Some b when a <> b ->
-            let reset =
-                { e with
-                    LinkfireUrl = Some b
-                    SpotifyUrl = None
-                    AppleMusicUrl = None
-                    AmazonMusicUrl = None
-                    DeezerUrl = None
-                    YoutubeMusicUrl = None
-                    YoutubeListId = None
-                    LastChecked = None }
+            let reset = { e with LinkfireUrl = Some b; Links = Core.Providers.empty; LastChecked = None }
             ResetForReresolution, Some (withMetadata reset)
         | Some _, None ->
             SwitchedToDirect, Some (fromCandidate c)
         | None, Some _ ->
             SwitchedToLinkfire, Some { fromCandidate c with LastChecked = None }
-        | None, None when providersDiffer e c ->
-            DirectUpdated, Some (withMetadata (withProviders (providersOf c) e))
+        | None, None when e.Links <> c.Links ->
+            DirectUpdated, Some (withMetadata { e with Links = providersOf c })
         | _ when metadataDiffers e c ->
             MetadataUpdated, Some (withMetadata e)
         | _ ->

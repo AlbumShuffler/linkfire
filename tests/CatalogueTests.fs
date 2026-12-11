@@ -36,10 +36,7 @@ let ``entry with a Linkfire button keeps only the Linkfire url`` () =
                                      CandidateRecord.Title = "Titel 241"
                                      CandidateRecord.Description = "Beschreibung 241"
                                      CandidateRecord.LinkfireUrl = Some "https://linkfire.com/tkkg-241"
-                                     CandidateRecord.SpotifyUrl = None
-                                     CandidateRecord.AppleMusicUrl = None
-                                     CandidateRecord.AmazonMusicUrl = None
-                                     CandidateRecord.DeezerUrl = None; CandidateRecord.YoutubeMusicUrl = None; CandidateRecord.YoutubeListId = None } ]
+                                     CandidateRecord.Links = { SpotifyUrl = None; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None } } ]
 
 [<Fact>]
 let ``entry without a Linkfire button classifies its direct provider links`` () =
@@ -55,10 +52,10 @@ let ``entry without a Linkfire button classifies its direct provider links`` () 
     page.Errors |> should be Empty
     let entry = page.Entries.Head
     entry.LinkfireUrl |> should equal None
-    entry.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/s1")
-    entry.AppleMusicUrl |> should equal (Some "https://music.apple.com/de/album/a1")
-    entry.DeezerUrl |> should equal (Some "https://www.deezer.com/album/d1")
-    entry.AmazonMusicUrl |> should equal (Some "https://music.amazon.com/albums/m1")
+    entry.Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/s1")
+    entry.Links.AppleMusicUrl |> should equal (Some "https://music.apple.com/de/album/a1")
+    entry.Links.DeezerUrl |> should equal (Some "https://www.deezer.com/album/d1")
+    entry.Links.AmazonMusicUrl |> should equal (Some "https://music.amazon.com/albums/m1")
 
 [<Fact>]
 let ``entry without a Linkfire button does not inherit the Linkfire url of another entry`` () =
@@ -69,7 +66,7 @@ let ``entry without a Linkfire button does not inherit the Linkfire url of anoth
     page.Errors |> should be Empty
     let direct = page.Entries |> List.find (fun e -> e.Number = 242)
     direct.LinkfireUrl |> should equal None
-    direct.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/s2")
+    direct.Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/s2")
 
 [<Fact>]
 let ``an http provider link is not stored and an https link of the same entry is kept`` () =
@@ -77,8 +74,8 @@ let ``an http provider link is not stored and an https link of the same entry is
 
     page.Errors |> should be Empty
     let entry = page.Entries.Head
-    entry.SpotifyUrl |> should equal None
-    entry.AppleMusicUrl |> should equal (Some "https://music.apple.com/de/album/a2")
+    entry.Links.SpotifyUrl |> should equal None
+    entry.Links.AppleMusicUrl |> should equal (Some "https://music.apple.com/de/album/a2")
 
 [<Fact>]
 let ``an entry whose only provider link is http is an error`` () =
@@ -159,7 +156,7 @@ let ``crawlObserved reports every attempted page in order, including the stop pa
             | _ -> Ok emptyPage)
     let reports = ResizeArray<PageReport>()
 
-    (crawlObserved reports.Add fetch).Result |> expectOk |> ignore
+    (crawlObserved (fun () -> System.DateTimeOffset.UnixEpoch) reports.Add fetch).Result |> expectOk |> ignore
 
     reports |> List.ofSeq |> List.map (fun r -> r.Page, r.Entries, r.Errors) |> should equal [ 0, 1, 0; 1, 0, 0 ]
     reports.[0].Url |> should equal "https://www.tkkg.de/produkte/hoerspiele?page=0"
@@ -235,4 +232,4 @@ let ``crawl continues past a page whose only entries are skipped`` () =
 [<Fact>]
 let ``a youtube music link of a direct entry is kept as the raw candidate url`` () =
     let page = parsePage (pageOf [ directEntry "241" [ "https://music.youtube.com/playlist?list=OLAK5uy_abc" ] ])
-    page.Entries.Head.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/playlist?list=OLAK5uy_abc")
+    page.Entries.Head.Links.YouTube |> Option.map _.Url |> should equal (Some "https://music.youtube.com/playlist?list=OLAK5uy_abc")

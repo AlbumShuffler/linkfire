@@ -11,15 +11,15 @@ open Pipelines.YouTubeStep
 let private millisecondsBetween (start: DateTimeOffset) (finish: DateTimeOffset) : int =
     int (finish - start).TotalMilliseconds
 
-/// A failed record stops the run. The stage says which service failed: linkfire or youtube.
-let private failRecord (ports: ResolvePorts) (record: Record) (url: string) (stage: string) (error: ResolveError) (elapsed: int) : unit =
+/// A failed record stops the run. The stage says which service failed.
+let private failRecord (ports: ResolvePorts) (record: Record) (url: string) (stage: Service) (error: ResolveError) (elapsed: int) : unit =
     let log = ports.Log.Emit
     let status = match resolveErrorStatus error with Some s -> I s | None -> Null
     let detail = match resolveErrorDetail error with Some d -> S d | None -> Null
-    log Warning "record.fail"
-        [ "number", I record.Number; "url", S url; "stage", S stage; "kind", S (resolveErrorKind error); "status", status
-          "detail", detail; "elapsed_ms", I elapsed ]
-    log Warning "run.stop" [ "reason", S (resolveErrorKind error) ]
+    log Warning Log.Event.RecordFail
+        [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Stage, S (Service.name stage)
+          Log.Field.Kind, S (resolveErrorKind error); Log.Field.Status, status; Log.Field.Detail, detail; Log.Field.ElapsedMs, I elapsed ]
+    log Warning Log.Event.RunStop [ Log.Field.Reason, S (resolveErrorKind error) ]
 
 /// elapsed_ms covers the whole record, including the pacing wait that the adapters apply before each request.
 let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : Task<(Record * ResolveKind) list * ResolveError option> =
@@ -34,36 +34,36 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                 let! linkfire = ports.Resolver.Resolve record.Number url
                 match linkfire with
                 | Error error ->
-                    failRecord ports record url "linkfire" error (millisecondsBetween started (ports.Clock.UtcNow()))
+                    failRecord ports record url Service.Linkfire error (millisecondsBetween started (ports.Clock.UtcNow()))
                     return List.rev acc, Some error
                 | Ok links ->
-                    match! derive ports.YouTube record.Number consecutiveNotFound (storedDerivation record) links.YoutubeMusicUrl with
+                    match! derive ports.YouTube record.Number consecutiveNotFound record.Links.YouTube (links.YouTube |> Option.map _.Url) with
                     | Error error ->
-                        failRecord ports record url "youtube" error (millisecondsBetween started (ports.Clock.UtcNow()))
+                        failRecord ports record url Service.YouTube error (millisecondsBetween started (ports.Clock.UtcNow()))
                         return List.rev acc, Some error
                     | Ok (derivation, notFound) ->
                         // A 404 for a changed list id must not null-preserve the stored browse URL: it belongs to another album.
-                        let youtubeUrl, youtubeListId, baseRecord =
+                        let youtube, baseRecord =
                             match derivation with
-                            | Derived (browse, listId) -> browse, listId, record
+                            | Derived link -> link, record
                             | Skipped reason ->
-                                log Info "record.youtube_skip" [ "number", I record.Number; "reason", S reason ]
-                                None, None, record
+                                log Info Log.Event.RecordYouTubeSkip [ Log.Field.Number, I record.Number; Log.Field.Reason, S (Core.YouTubeMusic.dropReasonName reason) ]
+                                None, record
                             | NotFound ->
-                                log Warning "record.youtube_unresolved" [ "number", I record.Number; "reason", S "not_found" ]
-                                None, None, { record with YoutubeMusicUrl = None; YoutubeListId = None }
+                                log Warning Log.Event.RecordYouTubeUnresolved [ Log.Field.Number, I record.Number; Log.Field.Reason, S NotFoundReason ]
+                                None, { record with Links.YouTube = None }
                         let finished = ports.Clock.UtcNow()
                         let elapsed = millisecondsBetween started finished
-                        let resolvedLinks = { links with YoutubeMusicUrl = youtubeUrl; YoutubeListId = youtubeListId }
+                        let resolvedLinks = { links with ProviderLinks.YouTube = youtube }
                         let updated, kind = applyResolved finished baseRecord resolvedLinks
                         match kind with
                         | Resolved ->
-                            log Info "record.ok"
-                                [ "number", I record.Number; "url", S url; "fields", S (String.Join(",", presentFields resolvedLinks))
-                                  "elapsed_ms", I elapsed ]
+                            log Info Log.Event.RecordOk
+                                [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Fields, S (Log.listValue (presentFields resolvedLinks))
+                                  Log.Field.ElapsedMs, I elapsed ]
                         | Retained kept ->
-                            log Info "record.retain" [ "number", I record.Number; "url", S url; "kept", S (String.Join(",", kept)) ]
-                        log Info "resolve.progress" [ "done", I (acc.Length + 1); "total", I total ]
+                            log Info Log.Event.RecordRetain [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Kept, S (Log.listValue kept) ]
+                        log Info Log.Event.ResolveProgress [ Log.Field.Done, I (acc.Length + 1); Log.Field.Total, I total ]
                         return! step rest ((updated, kind) :: acc) notFound
         }
     step queue [] 0
@@ -75,9 +75,9 @@ let run (ports: ResolvePorts) : Task<RunOutcome> =
         | Error error -> return InfraFailure (storeErrorText error)
         | Ok snapshot ->
             let queue = Core.Resolution.queue snapshot.Records
-            log Info "resolve.queue" [ "count", I queue.Length ]
+            log Info Log.Event.ResolveQueue [ Log.Field.Count, I queue.Length ]
             if queue.IsEmpty then
-                log Info "push.skip" [ "reason", S "queue empty" ]
+                log Info Log.Event.PushSkip [ Log.Field.Reason, S (skipReasonName QueueEmpty) ]
                 return CleanNoOp
             else
                 let! resolved, stop = resolveAll ports queue
@@ -96,12 +96,12 @@ let run (ports: ResolvePorts) : Task<RunOutcome> =
                           Message = $"resolution: %i{resolved.Length} resolved, %i{retained} retained" }
                     match! ports.Store.Write request with
                     | Ok commit ->
-                        log Info "push.ok" [ "commit", S commit; "message", S request.Message ]
+                        log Info Log.Event.PushOk [ Log.Field.Commit, S commit; Log.Field.Message, S request.Message ]
                         match stop with
                         | None -> return Pushed commit
                         | Some error -> return StoppedPushed (commit, error)
                     | Error ShaConflict ->
-                        log Warning "push.conflict" []
+                        log Warning Log.Event.PushConflict []
                         return InfraFailure (storeErrorText ShaConflict)
                     | Error error -> return InfraFailure (storeErrorText error)
     }

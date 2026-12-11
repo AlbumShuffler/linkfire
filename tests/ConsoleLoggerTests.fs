@@ -1,6 +1,7 @@
 module ConsoleLoggerTests
 
 open System
+open System.Globalization
 open System.IO
 open System.Text.Json
 open FsUnit.Xunit
@@ -24,7 +25,7 @@ let private eventsWrittenAt (minLevel: Level) : string list =
     writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)
     |> Array.map (fun line ->
         use doc = JsonDocument.Parse line
-        doc.RootElement.GetProperty("event").GetString())
+        doc.RootElement.GetProperty(Log.Field.Event).GetString())
     |> List.ofArray
 
 [<Fact>]
@@ -38,3 +39,30 @@ let ``warning level drops debug and info events`` () =
 [<Fact>]
 let ``debug level keeps every event`` () =
     eventsWrittenAt Debug |> should equal [ "debug.event"; "info.event"; "warning.event" ]
+
+[<Fact>]
+let ``each line starts with ts, level and event followed by the fields`` () =
+    let previous = Console.Out
+    use writer = new StringWriter()
+    let before = DateTimeOffset.UtcNow
+    try
+        Console.SetOut writer
+        let logger = Adapters.ConsoleLogger.create Debug
+        logger.Emit Warning Log.Event.RunStart [ Log.Field.Command, S "discover" ]
+    finally
+        Console.SetOut previous
+    let after = DateTimeOffset.UtcNow
+
+    use doc = JsonDocument.Parse(writer.ToString().Trim())
+    let root = doc.RootElement
+    root.EnumerateObject() |> Seq.map _.Name |> List.ofSeq
+    |> should equal [ Log.Field.Ts; Log.Field.Level; Log.Field.Event; Log.Field.Command ]
+    root.GetProperty(Log.Field.Level).GetString() |> should equal "warning"
+    root.GetProperty(Log.Field.Event).GetString() |> should equal "run.start"
+    root.GetProperty(Log.Field.Command).GetString() |> should equal "discover"
+    let ts = root.GetProperty(Log.Field.Ts).GetString()
+    let parsed, at = DateTimeOffset.TryParseExact(ts, Log.timestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal)
+    parsed |> should equal true
+    ts |> should haveLength 20
+    ts.EndsWith 'Z' |> should equal true
+    (at >= before.AddSeconds -1.0 && at <= after) |> should equal true

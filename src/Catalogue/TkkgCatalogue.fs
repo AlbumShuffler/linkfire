@@ -10,7 +10,15 @@ open KassettenWechsler.Linkfire
 let private startMarker = "<!-- DO NOT REMOVE THIS COMMENT: LIST START -->"
 let private endMarker = "<!-- DO NOT REMOVE THIS COMMENT: LIST END -->"
 
-let private linkfireButtonXPath = ".//span[normalize-space(.)='Jetzt anhören']"
+let private linkfireButtonLabel = "Jetzt anhören"
+let private linkfireButtonXPath = $".//span[normalize-space(.)='%s{linkfireButtonLabel}']"
+let private entryXPath = "//div[starts-with(@id, 'detail')]"
+let private titleXPath = ".//h3"
+let private numberXPath = ".//h4"
+let private descriptionXPath = ".//h5[normalize-space(text())='Inhalt']/following-sibling::p[1]"
+let private anchorXPath = ".//a"
+let private hrefAttribute = "href"
+let private numberPattern = Regex(@"\b(\d{3})\b", RegexOptions.CultureInvariant)
 
 let pageUrl (index: int) : string =
     $"https://www.tkkg.de/produkte/hoerspiele?page=%i{index}"
@@ -51,31 +59,31 @@ let private required (name: string) (value: 'a option) : Result<'a, string> =
     | None -> Error $"%s{name} is missing"
 
 let private tryParseNumber (text: string) : int option =
-    let m = Regex.Match(text, @"\b(\d{3})\b")
+    let m = numberPattern.Match text
     if m.Success then Some (int m.Groups[1].Value) else None
 
 let private hrefsOf (node: HtmlNode) : string list =
-    node.SelectNodes ".//a"
+    node.SelectNodes anchorXPath
     |> Option.ofObj
-    |> Option.map (fun anchors -> anchors |> Seq.choose (fun a -> a.GetAttributeValue("href", null) |> Option.ofObj |> Option.map HtmlEntity.DeEntitize) |> List.ofSeq)
+    |> Option.map (fun anchors -> anchors |> Seq.choose (fun a -> a.GetAttributeValue(hrefAttribute, null) |> Option.ofObj |> Option.map HtmlEntity.DeEntitize) |> List.ofSeq)
     |> Option.defaultValue []
 
 let private linkfireUrlOf (title: string) (number: int) (node: HtmlNode) : Result<string option, string> =
     let button = node.SelectSingleNode linkfireButtonXPath
     if isNull button then Ok None
     else
-        match button.ParentNode.GetAttributeValue("href", null) with
-        | null -> Error $"'Jetzt anhören' button of '%s{title}' (%i{number}) has no link"
+        match button.ParentNode.GetAttributeValue(hrefAttribute, null) with
+        | null -> Error $"'%s{linkfireButtonLabel}' button of '%s{title}' (%i{number}) has no link"
         | href -> Ok (Some (HtmlEntity.DeEntitize href))
 
 let private parseEntry (node: HtmlNode) : Result<CandidateRecord, string> =
-    singleText ".//h3" node
+    singleText titleXPath node
     |> Result.bind (required "title")
     |> Result.bind (fun title ->
-        singleText ".//h4" node
+        singleText numberXPath node
         |> Result.bind (fun text -> text |> Option.bind tryParseNumber |> required $"episode number of '%s{title}'")
         |> Result.bind (fun number ->
-            singleText ".//h5[normalize-space(text())='Inhalt']/following-sibling::p[1]" node
+            singleText descriptionXPath node
             |> Result.bind (required $"description of '%s{title}' (%i{number})")
             |> Result.bind (fun description ->
                 linkfireUrlOf title number node
@@ -88,17 +96,12 @@ let private parseEntry (node: HtmlNode) : Result<CandidateRecord, string> =
                              CandidateRecord.Title = title
                              CandidateRecord.Description = description
                              CandidateRecord.LinkfireUrl = linkfireUrl
-                             CandidateRecord.SpotifyUrl = links.SpotifyUrl
-                             CandidateRecord.AppleMusicUrl = links.AppleMusicUrl
-                             CandidateRecord.AmazonMusicUrl = links.AmazonMusicUrl
-                             CandidateRecord.DeezerUrl = links.DeezerUrl
-                             CandidateRecord.YoutubeMusicUrl = links.YoutubeMusicUrl
-                             CandidateRecord.YoutubeListId = None }))))
+                             CandidateRecord.Links = links }))))
 
 let private skippedOf (node: HtmlNode) : SkippedEntry option =
-    match singleText ".//h3" node with
+    match singleText titleXPath node with
     | Ok (Some title) when blacklistedTitles.Contains title ->
-        let number = singleText ".//h4" node |> Result.toOption |> Option.flatten |> Option.bind tryParseNumber
+        let number = singleText numberXPath node |> Result.toOption |> Option.flatten |> Option.bind tryParseNumber
         Some { Number = number; Title = title }
     | _ -> None
 
@@ -109,7 +112,7 @@ let parsePage (page: string) : PageResult =
         let doc = HtmlDocument()
         doc.LoadHtml content
         let nodes =
-            doc.DocumentNode.SelectNodes "//div[starts-with(@id, 'detail')]"
+            doc.DocumentNode.SelectNodes entryXPath
             |> Option.ofObj
             |> Option.map List.ofSeq
             |> Option.defaultValue []
@@ -119,32 +122,33 @@ let parsePage (page: string) : PageResult =
           Errors = results |> List.choose (function Error e -> Some e | Ok _ -> None) }
 
 let private validate (entries: CandidateRecord list) (errors: string list) : Result<CandidateRecord list, string list> =
-    let duplicates =
-        entries
-        |> List.countBy _.Number
-        |> List.filter (fun (_, count) -> count > 1)
-        |> List.map (fun (number, _) -> $"duplicate number %i{number}")
-    match errors @ duplicates with
+    match errors @ Core.Validation.duplicateNumberErrors (entries |> List.map _.Number) with
     | [] -> Ok entries
     | all -> Error all
 
 /// One attempted catalogue page. A failed download is reported as one error and no entries.
-type PageReport = { Page: int; Url: string; Entries: int; Errors: int; Skipped: SkippedEntry list }
+/// ElapsedMs runs from the start of the page's fetch to the end of its parse.
+type PageReport = { Page: int; Url: string; Entries: int; Errors: int; ElapsedMs: int; Skipped: SkippedEntry list }
+
+let private pageError (index: int) (error: string) : string = $"page %i{index}: %s{error}"
 
 /// Walks the catalogue pages in order. Stops at the first page without entries or skipped entries, or at a page whose
 /// entries were all seen already (the site repeating itself). Any fetch, parse or duplicate error fails the whole crawl.
-/// `observe` is called once per attempted page, in order.
-let crawlObserved (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+/// `observe` is called once per attempted page, in order. `now` is the only time source.
+let crawlObserved (now: unit -> DateTimeOffset) (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+    let elapsedSince (start: DateTimeOffset) = int (now () - start).TotalMilliseconds
     let rec step (index: int) (acc: CandidateRecord list) (errors: string list) =
         task {
+            let started = now ()
             match! fetchPage index with
             | Error e ->
-                observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1; Skipped = [] }
-                return Error (errors @ [ $"page %i{index}: %s{e}" ])
+                observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1; ElapsedMs = elapsedSince started; Skipped = [] }
+                return Error (errors @ [ pageError index e ])
             | Ok html ->
                 let page = parsePage html
-                observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length; Skipped = page.Skipped }
-                let errors = errors @ (page.Errors |> List.map (fun e -> $"page %i{index}: %s{e}"))
+                observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length
+                          ElapsedMs = elapsedSince started; Skipped = page.Skipped }
+                let errors = errors @ (page.Errors |> List.map (pageError index))
                 let seen = acc |> List.map _.Number |> Set.ofList
                 let isRepeat = not page.Entries.IsEmpty && page.Entries |> List.forall (fun e -> seen.Contains e.Number)
                 if (page.Entries.IsEmpty && page.Skipped.IsEmpty) || isRepeat then return validate acc errors
@@ -153,4 +157,4 @@ let crawlObserved (observe: PageReport -> unit) (fetchPage: int -> Task<Result<s
     step 0 [] []
 
 let crawl (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
-    crawlObserved ignore fetchPage
+    crawlObserved (fun () -> DateTimeOffset.UnixEpoch) ignore fetchPage

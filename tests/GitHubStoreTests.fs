@@ -36,11 +36,7 @@ let private record241 : Record =
       Title = "TKKG Folge 241"
       Description = "Das Rätsel"
       LinkfireUrl = Some "https://linkfire.com/tkkg-241"
-      SpotifyUrl = None
-      AppleMusicUrl = None
-      AmazonMusicUrl = None
-      DeezerUrl = None
-      YoutubeMusicUrl = None; YoutubeListId = None
+      Links = { SpotifyUrl = None; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
       LastChecked = None }
 
 let private respondWith (status: HttpStatusCode) (body: string) : HttpRequestMessage -> HttpResponseMessage =
@@ -130,10 +126,10 @@ let ``each REST call is logged at debug with method, path and status but no quer
     let handler = new FakeHandler(respondWith HttpStatusCode.OK (contentsBody (Core.RecordCodec.encode [ record241 ]) "blob-1"))
     (Adapters.GitHubStore.create config handler logger).Read().Result |> ignore
 
-    let event = entries |> Seq.find (fun (name, _) -> name = "github.request") |> snd
-    event |> List.contains ("method", S "GET") |> should equal true
-    event |> List.contains ("path", S "/repos/owner/records/contents/data/records.json") |> should equal true
-    event |> List.contains ("status", I 200) |> should equal true
+    let event = entries |> Seq.find (fun (name, _) -> name = Log.Event.GitHubRequest) |> snd
+    event |> List.contains (Log.Field.Method, S "GET") |> should equal true
+    event |> List.contains (Log.Field.Path, S "/repos/owner/records/contents/data/records.json") |> should equal true
+    event |> List.contains (Log.Field.Status, I 200) |> should equal true
     (sprintf "%A" entries).Contains "tok-123" |> should equal false
     (sprintf "%A" entries).Contains "?ref" |> should equal false
 

@@ -3,10 +3,12 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <WarningsAsErrors>FS0025</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Model.fs" />
+    <Compile Include="Core\RecordKeys.fs" />
     <Compile Include="Core\YouTubeMusic.fs" />
     <Compile Include="Core\Providers.fs" />
     <Compile Include="Core\Validation.fs" />
@@ -17,6 +19,7 @@
     <Compile Include="Catalogue\LinkfireExtraction.fs" />
     <Compile Include="Catalogue\YouTubeMusicPage.fs" />
     <Compile Include="Ports.fs" />
+    <Compile Include="Log.fs" />
     <Compile Include="Outcome.fs" />
     <Compile Include="Config.fs" />
     <Compile Include="Pipelines\YouTubeStep.fs" />

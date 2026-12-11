@@ -37,7 +37,7 @@ let ``an ampersand entity in a provider href is decoded`` () =
     let page = parsePage (pageOf [ entry ])
 
     page.Errors |> should be Empty
-    page.Entries.Head.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/x?si=1&utm=2")
+    page.Entries.Head.Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/x?si=1&utm=2")
 
 [<Fact>]
 let ``an ampersand entity in the linkfire href is decoded`` () =

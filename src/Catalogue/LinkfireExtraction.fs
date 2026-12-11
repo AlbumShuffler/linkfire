@@ -2,7 +2,13 @@ module Catalogue.LinkfireExtraction
 
 open HtmlAgilityPack
 
-let private serviceXPath = "//span[@data-test='music-service-item-button-label']"
+let private serviceLabelTestId = "music-service-item-button-label"
+
+/// The rendered service item. Adapters.LinkfireBrowser waits for it before reading the page.
+let serviceSelector = $"span[data-test='%s{serviceLabelTestId}']"
+
+let private serviceXPath = $"//span[@data-test='%s{serviceLabelTestId}']"
+let private urlAttribute = "longdesc"
 let private imageXPath = "./ancestor::div[contains(@class,'music-service-list__content')][1]//img"
 
 let private serviceNodes (html: string) : HtmlNode list =
@@ -24,7 +30,7 @@ let providerUrls (html: string) : string list =
         match service.SelectSingleNode imageXPath with
         | null -> None
         | img ->
-            img.GetAttributeValue("longdesc", null)
+            img.GetAttributeValue(urlAttribute, null)
             |> Option.ofObj
             |> Option.map (fun raw -> HtmlEntity.DeEntitize(raw).Trim())
             |> Option.filter (fun url -> url <> ""))

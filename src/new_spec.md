@@ -24,6 +24,8 @@ Both processes read the full record set from a private GitHub repository, operat
   "apple_music_url": null,
   "amazon_music_url": null,
   "deezer_url": null,
+  "youtube_music_url": null,
+  "youtube_list_id": null,
   "last_checked": "2026-08-01T10:15:30Z"
 }
 ```
@@ -38,6 +40,8 @@ Both processes read the full record set from a private GitHub repository, operat
 | `apple_music_url`  | string or `null`                    | Discovery or Resolution | Direct link, if known. |
 | `amazon_music_url` | string or `null`                    | Discovery or Resolution | Direct link, if known. |
 | `deezer_url`       | string or `null`                    | Discovery or Resolution | Direct link, if known. |
+| `youtube_music_url` | string or `null`                   | Discovery or Resolution | Direct link, if known. Browse form only: `https://music.youtube.com/browse/MPREb_...`, with no query or fragment. An album playlist link is converted to this form before it is stored. |
+| `youtube_list_id`  | string or `null`                    | Discovery or Resolution | The album list id (`OLAK5uy_...`) that `youtube_music_url` was derived from. Set only together with a non-null `youtube_music_url`; `null` when the link was given in browse form. |
 | `last_checked`     | string (RFC 3339 UTC) or `null`     | Resolution              | Timestamp of the last successful Linkfire resolution. **Only meaningful for records with a non-null `linkfire_url`.** `null` = never resolved (or not applicable); such records sort first. For a record whose links came directly from Discovery, this field carries no meaning and should be left `null`. |
 
 A record is in exactly one of two states:
@@ -57,6 +61,7 @@ A link is classified as a provider link only when its host matches exactly. Any 
 | `apple_music_url`  | `music.apple.com`, `geo.music.apple.com`, `geo.itunes.apple.com` |
 | `amazon_music_url` | `music.amazon.com`, `music.amazon.de` |
 | `deezer_url`       | `www.deezer.com` |
+| `youtube_music_url` | `music.youtube.com` |
 
 Links to other services (for example Napster, or Amazon shop pages on `www.amazon.de`) are never stored.
 
@@ -68,6 +73,8 @@ Before any processing, the stored file is validated. A failure aborts the run wi
 - Every record contains every key listed in §2. A missing key is invalid. An explicit `null` is allowed for the nullable fields only.
 - `number`, `title` and `description` are non-null. `number` is an integer and is unique within the file.
 - Each non-null URL field is an absolute `https` URL.
+- `youtube_music_url`, if non-null, is the browse form `https://music.youtube.com/browse/MPREb_…` with no query or fragment.
+- `youtube_list_id`, if non-null, matches `OLAK5uy_…` and requires a non-null `youtube_music_url`.
 - `last_checked`, if non-null, is a UTC timestamp in the form `yyyy-MM-ddTHH:mm:ssZ`.
 
 ## 3. Process 1 — Discovery (weekly)

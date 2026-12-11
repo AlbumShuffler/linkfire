@@ -30,3 +30,14 @@ let ``resolve errors carry their status only`` () =
     resolveErrorStatus (Blocked 403) |> should equal (Some 403)
     resolveErrorStatus (Timeout "goto failed") |> should equal None
     resolveErrorKind (Extraction "no services rendered") |> should equal "extraction"
+
+[<Fact>]
+let ``http error statuses map to blocked, server and client errors and lower statuses to none`` () =
+    for status in [ 401; 403; 429 ] do
+        Expect.equal (Some (Blocked status)) (statusError status)
+    for status in [ 500; 502; 503; 599 ] do
+        Expect.equal (Some (ServerError status)) (statusError status)
+    for status in [ 400; 404; 405; 418; 499 ] do
+        Expect.equal (Some (ClientError status)) (statusError status)
+    for status in [ 100; 200; 204; 301; 304; 399 ] do
+        Expect.equal None (statusError status)

@@ -5,11 +5,14 @@ open System.Globalization
 open System.Text.RegularExpressions
 open Ports
 
+[<Literal>]
+let private RedactedSecret = "Secret(<redacted>)"
+
 /// A credential. Its text is only reachable through pattern matching; ToString never reveals it.
-[<StructuredFormatDisplay("Secret(<redacted>)")>]
+[<StructuredFormatDisplay(RedactedSecret)>]
 type Secret =
     | Secret of string
-    override _.ToString() = "Secret(<redacted>)"
+    override _.ToString() = RedactedSecret
 
 /// A validated owner/name pair. Only `parseRepo` creates one.
 type RepoRef =
@@ -34,24 +37,51 @@ type AppConfig = {
 let private ownerPattern = Regex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$", RegexOptions.CultureInvariant)
 let private namePattern = Regex(@"^[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant)
 
+/// Names of the environment variables `load` reads.
+module Env =
+    [<Literal>]
+    let GitHubToken = "GITHUB_TOKEN"
+
+    [<Literal>]
+    let GitHubRepo = "GITHUB_REPO"
+
+    [<Literal>]
+    let GitHubPath = "GITHUB_PATH"
+
+    [<Literal>]
+    let GitHubRef = "GITHUB_REF"
+
+    [<Literal>]
+    let LogLevel = "LOG_LEVEL"
+
+    [<Literal>]
+    let LinkfirePauseMs = "LINKFIRE_PAUSE_MS"
+
+let private defaultPath = "data/records.json"
+let private defaultRef = "main"
+let private defaultLogLevel = Info
+let private selectableLevels = [ Info; Debug ]
+
+/// The HTTP and browser timeout of every external request (ADR-26).
+let requestTimeout = TimeSpan.FromSeconds 30.0
+
 let parseRepo (text: string) : Result<RepoRef, string> =
     match text.Split '/' with
     | [| owner; name |] when ownerPattern.IsMatch owner && namePattern.IsMatch name && name <> "." && name <> ".." ->
         Ok (RepoRef (owner, name))
-    | _ -> Error "GITHUB_REPO must be 'owner/name'"
+    | _ -> Error $"%s{Env.GitHubRepo} must be 'owner/name'"
 
 let private parseLogLevel (text: string) : Result<Level, string> =
-    match text.ToLowerInvariant() with
-    | "info" -> Ok Info
-    | "debug" -> Ok Debug
-    | _ -> Error "LOG_LEVEL must be 'info' or 'debug'"
+    match selectableLevels |> List.tryFind (fun level -> Log.levelName level = text.ToLowerInvariant()) with
+    | Some level -> Ok level
+    | None -> Error $"%s{Env.LogLevel} must be '%s{Log.levelName Info}' or '%s{Log.levelName Debug}'"
 
 let private defaultLinkfirePauseMs = 60000
 
 let private parsePauseMs (text: string) : Result<int, string> =
     match Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
     | true, value when value >= 0 -> Ok value
-    | _ -> Error "LINKFIRE_PAUSE_MS must be a non-negative integer"
+    | _ -> Error $"%s{Env.LinkfirePauseMs} must be a non-negative integer"
 
 let private errorsOf (result: Result<'a, string>) : string list =
     match result with
@@ -60,24 +90,24 @@ let private errorsOf (result: Result<'a, string>) : string list =
 
 /// Pure: reads settings through the lookup function. Every problem is collected; nothing is read from the environment here.
 /// LINKFIRE_PAUSE_MS is validated for both commands: an invalid value is an error, never a silent default.
-let load (command: string) (lookup: string -> string option) : Result<AppConfig, string list> =
+let load (lookup: string -> string option) : Result<AppConfig, string list> =
     let setting (name: string) = lookup name |> Option.map _.Trim() |> Option.filter (fun v -> v <> "")
     let withDefault (name: string) (fallback: string) = setting name |> Option.defaultValue fallback
+    let required (name: string) = setting name |> Option.map Ok |> Option.defaultValue (Error $"%s{name} is required")
 
-    let token = match setting "GITHUB_TOKEN" with Some t -> Ok (Secret t) | None -> Error "GITHUB_TOKEN is required"
-    let repo = match setting "GITHUB_REPO" with Some r -> parseRepo r | None -> Error "GITHUB_REPO is required"
-    let path = Ok (withDefault "GITHUB_PATH" "data/records.json")
-    let gitRef = Ok (withDefault "GITHUB_REF" "main")
-    let level = parseLogLevel (withDefault "LOG_LEVEL" "info")
-    let pause = parsePauseMs (withDefault "LINKFIRE_PAUSE_MS" (string defaultLinkfirePauseMs))
-    let commandCheck = if command = "discover" || command = "resolve" then Ok () else Error $"unknown command '%s{command}'"
+    let token = required Env.GitHubToken |> Result.map Secret
+    let repo = required Env.GitHubRepo |> Result.bind parseRepo
+    let path = Ok (withDefault Env.GitHubPath defaultPath)
+    let gitRef = Ok (withDefault Env.GitHubRef defaultRef)
+    let level = parseLogLevel (withDefault Env.LogLevel (Log.levelName defaultLogLevel))
+    let pause = parsePauseMs (withDefault Env.LinkfirePauseMs (string defaultLinkfirePauseMs))
 
-    match token, repo, path, gitRef, level, pause, commandCheck with
-    | Ok t, Ok r, Ok p, Ok g, Ok l, Ok ms, Ok () ->
+    match token, repo, path, gitRef, level, pause with
+    | Ok t, Ok r, Ok p, Ok g, Ok l, Ok ms ->
         Ok { GitHub = { Token = t; Repo = r; Path = p; Ref = g }
              LogLevel = l
              LinkfirePauseMs = ms }
     | _ ->
         Error (
-            [ errorsOf token; errorsOf repo; errorsOf level; errorsOf pause; errorsOf commandCheck ]
+            [ errorsOf token; errorsOf repo; errorsOf level; errorsOf pause ]
             |> List.concat)

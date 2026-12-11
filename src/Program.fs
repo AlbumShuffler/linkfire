@@ -7,7 +7,38 @@ open KassettenWechsler.Linkfire
 open Ports
 open Outcome
 
-let private usage = "usage: KassettenWechsler.Linkfire discover | resolve"
+[<RequireQualifiedAccess>]
+type Command =
+    | Discover
+    | Resolve
+
+[<RequireQualifiedAccess>]
+module Command =
+    [<Literal>]
+    let private DiscoverName = "discover"
+
+    [<Literal>]
+    let private ResolveName = "resolve"
+
+    let name (command: Command) : string =
+        match command with
+        | Command.Discover -> DiscoverName
+        | Command.Resolve -> ResolveName
+
+    /// Case-sensitive. The only place command text becomes a Command.
+    let tryParse (text: string) : Result<Command, string> =
+        match text with
+        | DiscoverName -> Ok Command.Discover
+        | ResolveName -> Ok Command.Resolve
+        | other -> Error $"unknown command '%s{other}'"
+
+    let usage = $"usage: KassettenWechsler.Linkfire %s{DiscoverName} | %s{ResolveName}"
+
+/// The command, or the lines to print on stderr before exiting 1.
+let parseArgs (argv: string array) : Result<Command, string list> =
+    match argv with
+    | [| text |] -> Command.tryParse text |> Result.mapError (fun message -> [ message; Command.usage ])
+    | _ -> Error [ Command.usage ]
 
 let private clock : Clock = { UtcNow = fun () -> DateTimeOffset.UtcNow }
 
@@ -16,69 +47,117 @@ let private lookupEnv (name: string) : string option =
     | null -> None
     | value -> Some value
 
-let private runDiscover (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome, exn>> =
+let private attempt (body: unit -> Task<'a>) : Task<Result<'a, exn>> =
     task {
-        use http = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
-        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; YouTube = youtube; Clock = clock; Log = logger }
         try
-            let! outcome = Pipelines.Discover.run ports
-            return Ok outcome
+            let! value = body ()
+            return Ok value
         with ex -> return Error ex
     }
 
-let private runResolve (store: GitHubStore) (pacer: Adapters.Pacer.Pacer) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome, exn>> =
+/// The body failed. A disposal failure after a body that succeeded is not Fatal: it travels with the body's value.
+type Fatal = { Cause: exn; DisposeError: exn option }
+
+let private disposeFields (disposeError: exn option) : (string * LogValue) list =
+    match disposeError with
+    | Some dispose -> [ Log.Field.DisposeException, S (dispose.GetType().Name); Log.Field.DisposeMessage, S dispose.Message ]
+    | None -> []
+
+let private logFatal (logger: Logger) (fatal: Fatal) : int =
+    logger.Emit Warning Log.Event.RunFatal ([ Log.Field.Exception, S (fatal.Cause.GetType().Name); Log.Field.Message, S fatal.Cause.Message ] @ disposeFields fatal.DisposeError)
+    1
+
+/// The only catch-all (§6.2). `body` builds the adapters, runs the pipeline and disposes the adapters. An exception from
+/// any of them, or a Fatal it returns, is logged as run.fatal and exits 1. An outcome keeps its exit code even when the
+/// browser close failed afterwards, because exit 1 promises that nothing was written; run.end is then a Warning.
+let guarded (logger: Logger) (body: unit -> Task<Result<RunOutcome * exn option, Fatal>>) : Task<int> =
     task {
-        let session = Adapters.LinkfireBrowser.create pacer logger
-        let! result =
-            task {
-                try
-                    let ports : ResolvePorts = { Store = store; Resolver = session.Resolver; YouTube = youtube; Clock = clock; Log = logger }
-                    let! outcome = Pipelines.Resolve.run ports
-                    return Ok outcome
-                with ex -> return Error ex
-            }
-        do! (session :> IAsyncDisposable).DisposeAsync().AsTask()
-        return result
+        let! attempted = attempt body
+        match attempted with
+        | Ok (Ok (outcome, disposeError)) ->
+            let code = exitCode outcome
+            let reason =
+                match outcome with
+                | InfraFailure message -> [ Log.Field.Reason, S message ]
+                | _ -> []
+            let level =
+                match disposeError with
+                | Some _ -> Warning
+                | None -> Info
+            logger.Emit level Log.Event.RunEnd ([ Log.Field.Outcome, S (name outcome); Log.Field.Exit, I code ] @ reason @ disposeFields disposeError)
+            return code
+        | Ok (Error fatal) -> return logFatal logger fatal
+        | Error cause -> return logFatal logger { Cause = cause; DisposeError = None }
     }
 
-let private run (command: string) : Task<int> =
+let private runDiscover (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<RunOutcome> =
     task {
-        match Config.load command lookupEnv with
+        use http = new HttpClient(Timeout = Config.requestTimeout)
+        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; YouTube = youtube; Clock = clock; Log = logger }
+        return! Pipelines.Discover.run ports
+    }
+
+/// Not `use`: in `task`, FSharp.Core drops a DisposeAsync that faults (only a synchronous throw escapes), which would hide
+/// a failed browser close. This awaits the disposal on every path and reports its failure next to the body's result,
+/// never in place of it.
+let private usingAsync (resource: #IAsyncDisposable) (body: unit -> Task<'a>) : Task<Result<'a * exn option, Fatal>> =
+    task {
+        let! result = attempt body
+        let! disposal = attempt (fun () -> task { do! resource.DisposeAsync() })
+        let disposeError =
+            match disposal with
+            | Ok () -> None
+            | Error dispose -> Some dispose
+        return
+            match result with
+            | Ok value -> Ok (value, disposeError)
+            | Error cause -> Error { Cause = cause; DisposeError = disposeError }
+    }
+
+/// Generic over the session so tests can pass one whose disposal fails; the program passes a LinkfireBrowser.Session.
+let runResolve<'session when 'session :> IAsyncDisposable>
+    (openSession: unit -> 'session) (resolverOf: 'session -> LinkfireResolver)
+    (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome * exn option, Fatal>> =
+    task {
+        let session = openSession ()
+        return!
+            usingAsync session (fun () ->
+                let ports : ResolvePorts = { Store = store; Resolver = resolverOf session; YouTube = youtube; Clock = clock; Log = logger }
+                Pipelines.Resolve.run ports)
+    }
+
+let private runCommand (command: Command) (config: Config.AppConfig) (logger: Logger) () : Task<Result<RunOutcome * exn option, Fatal>> =
+    task {
+        use handler = new SocketsHttpHandler()
+        let store = Adapters.GitHubStore.create config.GitHub (handler :> HttpMessageHandler) logger
+        use youtubeHandler = Adapters.YouTubeMusicHttp.createHandler ()
+        use youtubeClient = Adapters.YouTubeMusicHttp.createClient youtubeHandler
+        let pacer = Adapters.Pacer.create config.LinkfirePauseMs
+        let youtube = Adapters.YouTubeMusicHttp.create youtubeClient pacer logger
+        match command with
+        | Command.Discover ->
+            let! outcome = runDiscover store youtube logger
+            return Ok (outcome, None)
+        | Command.Resolve -> return! runResolve (fun () -> Adapters.LinkfireBrowser.create pacer logger) _.Resolver store youtube logger
+    }
+
+let private run (command: Command) : Task<int> =
+    task {
+        match Config.load lookupEnv with
         | Error errors ->
             let logger = Adapters.ConsoleLogger.create Info
-            logger.Emit Warning "config.error" [ "errors", S (String.Join("; ", errors)) ]
+            logger.Emit Warning Log.Event.ConfigError [ Log.Field.Errors, S (joinErrors errors) ]
             return 1
         | Ok config ->
             let logger = Adapters.ConsoleLogger.create config.LogLevel
-            logger.Emit Info "run.start" [ "command", S command ]
-            use handler = new SocketsHttpHandler()
-            let store = Adapters.GitHubStore.create config.GitHub (handler :> HttpMessageHandler) logger
-            use youtubeHandler = Adapters.YouTubeMusicHttp.createHandler ()
-            use youtubeClient = Adapters.YouTubeMusicHttp.createClient youtubeHandler
-            let pacer = Adapters.Pacer.create config.LinkfirePauseMs
-            let youtube = Adapters.YouTubeMusicHttp.create youtubeClient pacer logger
-            let! result =
-                if command = "discover" then runDiscover store youtube logger
-                else runResolve store pacer youtube logger
-            match result with
-            | Ok outcome ->
-                let code = exitCode outcome
-                let reason =
-                    match outcome with
-                    | InfraFailure message -> [ "reason", S message ]
-                    | _ -> []
-                logger.Emit Info "run.end" ([ "outcome", S (name outcome); "exit", I code ] @ reason)
-                return code
-            | Error ex ->
-                logger.Emit Warning "run.fatal" [ "exception", S (ex.GetType().Name); "message", S ex.Message ]
-                return 1
+            logger.Emit Info Log.Event.RunStart [ Log.Field.Command, S (Command.name command) ]
+            return! guarded logger (runCommand command config logger)
     }
 
 [<EntryPoint>]
 let main argv =
-    match argv with
-    | [| "discover" |] -> (run "discover").GetAwaiter().GetResult()
-    | [| "resolve" |] -> (run "resolve").GetAwaiter().GetResult()
-    | _ ->
-        eprintfn "%s" usage
+    match parseArgs argv with
+    | Ok command -> (run command).GetAwaiter().GetResult()
+    | Error lines ->
+        lines |> List.iter (eprintfn "%s")
         1

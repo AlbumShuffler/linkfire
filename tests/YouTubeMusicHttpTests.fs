@@ -118,9 +118,9 @@ let ``a transport exception is a timeout that names the exception type`` () =
 let ``the lookup logs youtube.lookup with the episode number and status`` () =
     let lookup, _, events = lookupWith (reply HttpStatusCode.NotFound "")
     lookup.BrowseIdOf 241 albumListId |> fun t -> t.GetAwaiter().GetResult() |> ignore
-    events |> Seq.map fst |> List.ofSeq |> should equal [ "youtube.lookup" ]
+    events |> Seq.map fst |> List.ofSeq |> should equal [ Log.Event.YouTubeLookup ]
     let _, fields = events.[0]
-    fields |> List.filter (fun (key, _) -> key = "number" || key = "status") |> should equal [ "number", I 241; "status", I 404 ]
+    fields |> List.filter (fun (key, _) -> key = Log.Field.Number || key = Log.Field.Status) |> should equal [ Log.Field.Number, I 241; Log.Field.Status, I 404 ]
 
 [<Fact>]
 let ``the lookup asks the pacer before each request, and the pacer runs before the request is sent`` () =

@@ -14,11 +14,7 @@ let private linkfire (number: int) (lastChecked: DateTimeOffset option) (spotify
       Title = $"Titel {number}"
       Description = "Text"
       LinkfireUrl = Some $"https://linkfire.com/{number}"
-      SpotifyUrl = spotify
-      AppleMusicUrl = None
-      AmazonMusicUrl = None
-      DeezerUrl = None
-      YoutubeMusicUrl = None; YoutubeListId = None
+      Links = { SpotifyUrl = spotify; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
       LastChecked = lastChecked }
 
 let private direct (number: int) : Record =
@@ -26,18 +22,14 @@ let private direct (number: int) : Record =
       Title = $"Titel {number}"
       Description = "Text"
       LinkfireUrl = None
-      SpotifyUrl = Some "https://open.spotify.com/album/d"
-      AppleMusicUrl = None
-      AmazonMusicUrl = None
-      DeezerUrl = None
-      YoutubeMusicUrl = None; YoutubeListId = None
+      Links = { SpotifyUrl = Some "https://open.spotify.com/album/d"; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
       LastChecked = None }
 
 let private links (spotify: string option) (apple: string option) : ProviderLinks =
     { ProviderLinks.SpotifyUrl = spotify
       ProviderLinks.AppleMusicUrl = apple
       ProviderLinks.AmazonMusicUrl = None
-      ProviderLinks.DeezerUrl = None; ProviderLinks.YoutubeMusicUrl = None; ProviderLinks.YoutubeListId = None }
+      ProviderLinks.DeezerUrl = None; ProviderLinks.YouTube = None }
 
 [<Fact>]
 let ``queue: never-resolved first, then oldest, ties by number, direct records excluded`` () =
@@ -67,7 +59,7 @@ let ``resolved fields are replaced and the timestamp is set`` () =
     let updated, kind = applyResolved now (linkfire 1 None (Some "https://open.spotify.com/album/old")) (links (Some "https://open.spotify.com/album/new") None)
 
     kind |> should equal Resolved
-    updated.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/new")
+    updated.Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/new")
     updated.LastChecked |> should equal (Some now)
 
 [<Fact>]
@@ -75,8 +67,8 @@ let ``a field that extracts as none keeps its previous value and the record is r
     let updated, kind = applyResolved now (linkfire 1 None (Some "https://open.spotify.com/album/old")) (links None (Some "https://music.apple.com/a"))
 
     kind |> should equal (Retained [ "spotify_url" ])
-    updated.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/old")
-    updated.AppleMusicUrl |> should equal (Some "https://music.apple.com/a")
+    updated.Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/old")
+    updated.Links.AppleMusicUrl |> should equal (Some "https://music.apple.com/a")
     updated.LastChecked |> should equal (Some now)
 
 [<Fact>]
@@ -88,15 +80,15 @@ let ``a field that is none in both places stays none and is not counted as kept`
 [<Fact>]
 let ``merge keeps the original order and changes only resolved records`` () =
     let original = [ linkfire 1 None None; linkfire 2 None None; linkfire 3 None None ]
-    let resolved = { (linkfire 3 None None) with SpotifyUrl = Some "https://open.spotify.com/album/x" }
+    let resolved = { (linkfire 3 None None) with Links.SpotifyUrl = Some "https://open.spotify.com/album/x" }
 
     merge original [ resolved ] |> should equal [ linkfire 1 None None; linkfire 2 None None; resolved ]
 
 [<Fact>]
 let ``a youtube field that extracts as none keeps its previous value and is reported as kept`` () =
-    let stored = { linkfire 1 None (Some "https://open.spotify.com/album/s") with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_old"; YoutubeListId = Some "OLAK5uy_old" }
+    let stored = { linkfire 1 None (Some "https://open.spotify.com/album/s") with Links.YouTube = Some { Url = "https://music.youtube.com/browse/MPREb_old"; ListId = Some "OLAK5uy_old" } }
     let updated, kind = applyResolved now stored (links (Some "https://open.spotify.com/album/s") None)
 
     Expect.equal (Retained [ "youtube_music_url" ]) kind
-    updated.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_old")
-    updated.YoutubeListId |> should equal (Some "OLAK5uy_old")
+    updated.Links.YouTube |> Option.map _.Url |> should equal (Some "https://music.youtube.com/browse/MPREb_old")
+    updated.Links.YouTube |> Option.bind _.ListId |> should equal (Some "OLAK5uy_old")

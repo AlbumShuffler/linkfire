@@ -56,7 +56,7 @@ let ``tkkg catalogue crawl returns a structurally valid catalogue`` () : Task =
                     [ if String.IsNullOrWhiteSpace e.Title then $"entry %i{e.Number}: blank title"
                       if String.IsNullOrWhiteSpace e.Description then $"entry %i{e.Number}: blank description"
                       if e.Number < 1 || e.Number > 9999 then $"entry %i{e.Number}: number outside 1..9999"
-                      if e.LinkfireUrl.IsNone && e.SpotifyUrl.IsNone && e.AppleMusicUrl.IsNone && e.AmazonMusicUrl.IsNone && e.DeezerUrl.IsNone && e.YoutubeMusicUrl.IsNone then
+                      if e.LinkfireUrl.IsNone && Core.Providers.isEmpty e.Links then
                           $"entry %i{e.Number}: no Linkfire or provider link" ])
             Assert.True(violations.IsEmpty, String.concat "; " violations)
     }
@@ -81,7 +81,7 @@ let ``linkfire page resolves to at least one recognised provider link`` () : Tas
             let detail = Outcome.resolveErrorDetail error |> Option.defaultValue ""
             failwith $"Linkfire resolve failed for %s{url}: %s{Outcome.resolveErrorText error} %s{detail}"
         | Ok links ->
-            let urls = [ links.SpotifyUrl; links.AppleMusicUrl; links.AmazonMusicUrl; links.DeezerUrl ] |> List.choose id
+            let urls = Core.Providers.all |> List.choose (fun s -> s.Url links)
             Assert.NotEmpty urls
             let unrecognised = urls |> List.filter (fun u -> Core.Providers.isEmpty (Core.Providers.classify [ u ]))
             let unrecognisedText = String.concat ", " unrecognised

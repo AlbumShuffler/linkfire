@@ -22,11 +22,7 @@ let private existing241 : Record =
       Title = "Titel 241"
       Description = "Beschreibung 241"
       LinkfireUrl = Some url241
-      SpotifyUrl = Some "https://open.spotify.com/album/s241"
-      AppleMusicUrl = None
-      AmazonMusicUrl = None
-      DeezerUrl = None
-      YoutubeMusicUrl = None; YoutubeListId = None
+      Links = { SpotifyUrl = Some "https://open.spotify.com/album/s241"; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
       LastChecked = Some now }
 
 let private snapshot (records: Record list) : Snapshot = { Records = records; BaseSha = "base-1" }
@@ -84,7 +80,7 @@ let ``a sha conflict on write is an infrastructure failure and is logged`` () =
 
     outcome |> should equal (InfraFailure "records file changed since it was read")
     store.Writes () |> should haveLength 1
-    events () |> loggedEvents |> should contain "push.conflict"
+    events () |> loggedEvents |> should contain Log.Event.PushConflict
 
 [<Fact>]
 let ``new entries produce one commit with the base sha and the exact message`` () =
@@ -107,11 +103,7 @@ let ``updates and deletions are counted in the commit message`` () =
           Title = "Weg"
           Description = "Beschreibung 100"
           LinkfireUrl = None
-          SpotifyUrl = Some "https://open.spotify.com/album/s100"
-          AppleMusicUrl = None
-          AmazonMusicUrl = None
-          DeezerUrl = None
-          YoutubeMusicUrl = None; YoutubeListId = None
+          Links = { SpotifyUrl = Some "https://open.spotify.com/album/s100"; AppleMusicUrl = None; AmazonMusicUrl = None; DeezerUrl = None; YouTube = None }
           LastChecked = None }
     let store = fakeStore (Ok (snapshot [ gone100; stale241 ])) (ok "commit-2")
 
@@ -129,7 +121,7 @@ let ``the diff is logged with one count per merge case`` () =
 
     let _, events = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
 
-    let diff = events () |> List.find (fun e -> e.Event = "discovery.diff")
+    let diff = events () |> List.find (fun e -> e.Event = Log.Event.DiscoveryDiff)
     diff.Fields |> List.length |> should equal 8
     diff.Fields |> List.contains ("inserted", I 1) |> should equal true
 
@@ -139,9 +131,9 @@ let ``a crawl failure names the failing page in discover.crawl.fail`` () =
 
     let _, events = run failingFetch store
 
-    let fail = events () |> List.find (fun e -> e.Event = "discover.crawl.fail")
-    fail.Fields |> List.contains ("errors", I 1) |> should equal true
-    fail.Fields |> List.contains ("messages", S "page 0: network down") |> should equal true
+    let fail = events () |> List.find (fun e -> e.Event = Log.Event.DiscoverCrawlFail)
+    fail.Fields |> List.contains (Log.Field.Errors, I 1) |> should equal true
+    fail.Fields |> List.contains (Log.Field.Messages, S "page 0: network down") |> should equal true
 
 [<Fact>]
 let ``discover.delete names the deleted numbers`` () =
@@ -150,10 +142,10 @@ let ``discover.delete names the deleted numbers`` () =
 
     let _, events = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
 
-    let deleted = events () |> List.find (fun e -> e.Event = "discover.delete")
+    let deleted = events () |> List.find (fun e -> e.Event = Log.Event.DiscoverDelete)
     deleted.Lvl |> should equal Info
-    deleted.Fields |> should equal [ "numbers", S "100" ]
-    events () |> loggedEvents |> should contain "discovery.diff"
+    deleted.Fields |> should equal [ Log.Field.Numbers, S "100" ]
+    events () |> loggedEvents |> should contain Log.Event.DiscoveryDiff
 
 [<Fact>]
 let ``per-page and per-number debug events are emitted`` () =
@@ -162,10 +154,10 @@ let ``per-page and per-number debug events are emitted`` () =
     let _, events = run (pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]) store
 
     let debugEvents = events () |> List.filter (fun e -> e.Lvl = Debug)
-    debugEvents |> List.filter (fun e -> e.Event = "catalogue.page") |> List.length |> should equal 2
-    debugEvents |> List.filter (fun e -> e.Event = "discover.entry") |> List.map _.Fields |> should equal [ [ "number", I 241; "title", S "Titel 241" ] ]
-    debugEvents |> List.filter (fun e -> e.Event = "discover.reconcile") |> List.map _.Fields |> should equal [ [ "number", I 241; "case", S "inserted" ] ]
-    events () |> List.filter (fun e -> e.Event = "discover.delete") |> should be Empty
+    debugEvents |> List.filter (fun e -> e.Event = Log.Event.CataloguePage) |> List.length |> should equal 2
+    debugEvents |> List.filter (fun e -> e.Event = Log.Event.DiscoverEntry) |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 241; Log.Field.Title, S "Titel 241" ] ]
+    debugEvents |> List.filter (fun e -> e.Event = Log.Event.DiscoverReconcile) |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 241; Log.Field.Case, S "inserted" ] ]
+    events () |> List.filter (fun e -> e.Event = Log.Event.DiscoverDelete) |> should be Empty
 
 [<Fact>]
 let ``blacklisted catalogue entries are logged as discover.skip and the rest is written`` () =
@@ -179,12 +171,30 @@ let ``blacklisted catalogue entries are logged as discover.skip and the rest is 
     let outcome, events = run (pagesFetch [ page ]) store
 
     outcome |> should equal (Pushed "commit-7")
-    let skips = events () |> List.filter (fun e -> e.Event = "discover.skip")
+    let skips = events () |> List.filter (fun e -> e.Event = Log.Event.DiscoverSkip)
     skips |> List.map _.Lvl |> should equal [ Info; Info ]
-    skips |> List.map _.Fields |> should equal [ [ "number", I 236; "title", S "Schatten aus der Unterwelt – das Live-Album" ]
-                                                 [ "number", I 239; "title", S "Die Weihnachtsgeiseln" ] ]
+    skips |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 236; Log.Field.Title, S "Schatten aus der Unterwelt – das Live-Album" ]
+                                                 [ Log.Field.Number, I 239; Log.Field.Title, S "Die Weihnachtsgeiseln" ] ]
     let write = store.Writes () |> List.exactlyOne
     write.Records |> List.map (fun r -> r.Number, r.Title) |> should equal [ 236, "Schatten aus der Unterwelt"; 239, "Vollgas ins Verderben" ]
+
+[<Fact>]
+let ``catalogue.page reports each page's fields and the time its fetch took`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-8")
+    let time = ref now
+    let clock : Clock = { UtcNow = fun () -> time.Value }
+    let pages = pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]
+    let fetchMs = [ 250.0; 40.0 ]
+    let slowFetch (index: int) =
+        time.Value <- time.Value.AddMilliseconds(List.item index fetchMs)
+        pages index
+    let logger, events = collectingLogger ()
+
+    (Pipelines.Discover.run { FetchPage = slowFetch; Store = store.Store; YouTube = noYouTube; Clock = clock; Log = logger }).Result |> ignore
+
+    events () |> List.filter (fun e -> e.Event = Log.Event.CataloguePage) |> List.map _.Fields
+    |> should equal [ [ Log.Field.Page, I 0; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=0"; Log.Field.Entries, I 1; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 250 ]
+                      [ Log.Field.Page, I 1; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=1"; Log.Field.Entries, I 0; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 40 ] ]
 
 
 // YouTube Music step in Discover: the lookup is the only effect besides the catalogue and the store.
@@ -213,11 +223,11 @@ let ``a playlist link in the catalogue is converted and stored as the browse url
 
     outcome |> should equal (Pushed "commit-d1")
     calls |> List.ofSeq |> should equal [ 241, "OLAK5uy_abc" ]
-    (store.Writes () |> List.exactlyOne).Records.Head.YoutubeMusicUrl |> should equal (Some (browseOf "MPREb_abc"))
+    (store.Writes () |> List.exactlyOne).Records.Head.Links.YouTube |> Option.map _.Url |> should equal (Some (browseOf "MPREb_abc"))
 
 [<Fact>]
 let ``a stored browse url with the same list id is reused and an unchanged record causes no lookup and no write`` () =
-    let stored = { existing241 with LinkfireUrl = None; SpotifyUrl = None; DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; YoutubeMusicUrl = Some (browseOf "MPREb_old"); YoutubeListId = Some "OLAK5uy_abc" }
+    let stored = { existing241 with LinkfireUrl = None; Links.SpotifyUrl = None; Links.DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_abc" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (ok "unused")
     let page = pageHtml [ directEntryWith 241 [ playlistOf "OLAK5uy_abc"; "https://www.deezer.com/album/241" ] ]
     let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
@@ -230,7 +240,7 @@ let ``a stored browse url with the same list id is reused and an unchanged recor
 
 [<Fact>]
 let ``a changed playlist link in the catalogue re-derives and replaces the stored browse url`` () =
-    let stored = { existing241 with LinkfireUrl = None; SpotifyUrl = None; DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; YoutubeMusicUrl = Some (browseOf "MPREb_old"); YoutubeListId = Some "OLAK5uy_old" }
+    let stored = { existing241 with LinkfireUrl = None; Links.SpotifyUrl = None; Links.DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_old" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (ok "commit-d2")
     let page = pageHtml [ directEntryWith 241 [ playlistOf "OLAK5uy_abc"; "https://www.deezer.com/album/241" ] ]
     let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
@@ -240,8 +250,8 @@ let ``a changed playlist link in the catalogue re-derives and replaces the store
     outcome |> should equal (Pushed "commit-d2")
     calls |> List.ofSeq |> should equal [ 241, "OLAK5uy_abc" ]
     let written = (store.Writes () |> List.exactlyOne).Records.Head
-    written.YoutubeMusicUrl |> should equal (Some (browseOf "MPREb_new"))
-    written.YoutubeListId |> should equal (Some "OLAK5uy_abc")
+    written.Links.YouTube |> Option.map _.Url |> should equal (Some (browseOf "MPREb_new"))
+    written.Links.YouTube |> Option.bind _.ListId |> should equal (Some "OLAK5uy_abc")
 
 [<Fact>]
 let ``a blocked youtube lookup in discover fails the run with nothing written`` () =
@@ -253,7 +263,7 @@ let ``a blocked youtube lookup in discover fails the run with nothing written`` 
 
     isInfra outcome |> should equal true
     store.Writes () |> should be Empty
-    events () |> List.exists (fun e -> e.Event = "discover.youtube_fail" && e.Lvl = Warning) |> should equal true
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeFail && e.Lvl = Warning) |> should equal true
 
 [<Fact>]
 let ``a 404 for a catalogue playlist keeps the entry with its other provider and the field null`` () =
@@ -264,8 +274,8 @@ let ``a 404 for a catalogue playlist keeps the entry with its other provider and
     let outcome, events = runWithYouTube page store lookup
 
     outcome |> should equal (Pushed "commit-d4")
-    (store.Writes () |> List.exactlyOne).Records.Head.YoutubeMusicUrl |> should equal None
-    events () |> List.exists (fun e -> e.Event = "discover.youtube_unresolved" && e.Lvl = Warning) |> should equal true
+    (store.Writes () |> List.exactlyOne).Records.Head.Links.YouTube |> Option.map _.Url |> should equal None
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeUnresolved && e.Lvl = Warning) |> should equal true
 
 [<Fact>]
 let ``three consecutive 404s in discover stop the run with youtube_fail and nothing written`` () =
@@ -278,7 +288,7 @@ let ``three consecutive 404s in discover stop the run with youtube_fail and noth
     isInfra outcome |> should equal true
     calls.Count |> should equal 3
     store.Writes () |> should be Empty
-    events () |> List.exists (fun e -> e.Event = "discover.youtube_fail" && e.Lvl = Warning && List.contains ("kind", S "youtube_unresolved") e.Fields) |> should equal true
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeFail && e.Lvl = Warning && List.contains (Log.Field.Kind, S "youtube_unresolved") e.Fields) |> should equal true
 
 [<Fact>]
 let ``a catalogue watch link is skipped with an info event`` () =
@@ -290,4 +300,4 @@ let ``a catalogue watch link is skipped with an info event`` () =
 
     outcome |> should equal (Pushed "commit-d5")
     calls |> should be Empty
-    events () |> List.exists (fun e -> e.Event = "discover.youtube_skip" && e.Lvl = Info) |> should equal true
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeSkip && e.Lvl = Info) |> should equal true

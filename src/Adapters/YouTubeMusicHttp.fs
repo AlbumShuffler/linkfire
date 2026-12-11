@@ -12,8 +12,6 @@ open Adapters.Pacer
 
 let private userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
-let private playlistUrl (listId: string) : string = $"https://music.youtube.com/playlist?list=%s{listId}"
-
 /// Largest playlist page accepted. A bigger body is a changed page, not a page to parse.
 let maxBodyBytes = 5 * 1024 * 1024
 
@@ -47,7 +45,7 @@ let private parseBody (listId: string) (html: string) : Result<string option, Re
 let private fetch (client: HttpClient) (listId: string) : Task<Result<string option, ResolveError> * int option> =
     task {
         try
-            use request = new HttpRequestMessage(HttpMethod.Get, playlistUrl listId)
+            use request = new HttpRequestMessage(HttpMethod.Get, Core.YouTubeMusic.playlistUrl listId)
             request.Headers.UserAgent.ParseAdd userAgent
             use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
             let status = int response.StatusCode
@@ -58,10 +56,10 @@ let private fetch (client: HttpClient) (listId: string) : Task<Result<string opt
                         | Some html -> return parseBody listId html
                         | None -> return Error (YouTubeUnresolved $"response larger than %i{maxBodyBytes} bytes")
                     elif status = 404 then return Ok None
-                    elif status = 401 || status = 403 || status = 429 then return Error (Blocked status)
-                    elif status >= 500 then return Error (ServerError status)
-                    elif status >= 400 then return Error (ClientError status)
-                    else return Error (YouTubeUnresolved $"unexpected HTTP status %i{status}")
+                    else
+                        match Outcome.statusError status with
+                        | Some error -> return Error error
+                        | None -> return Error (YouTubeUnresolved $"unexpected HTTP status %i{status}")
                 }
             return result, Some status
         with ex ->
@@ -72,7 +70,7 @@ let private fetch (client: HttpClient) (listId: string) : Task<Result<string opt
 let createHandler () : SocketsHttpHandler = new SocketsHttpHandler(UseCookies = false)
 
 /// The 30 s timeout of ADR-26.
-let createClient (handler: HttpMessageHandler) : HttpClient = new HttpClient(handler, Timeout = TimeSpan.FromSeconds 30.0)
+let createClient (handler: HttpMessageHandler) : HttpClient = new HttpClient(handler, Timeout = Config.requestTimeout)
 
 /// Paced by the shared pacer. The client must have a 30 s timeout and no cookie handling (ADR-26, design §6.3).
 let create (client: HttpClient) (pacer: Pacer) (logger: Logger) : YouTubeMusicLookup =
@@ -82,7 +80,7 @@ let create (client: HttpClient) (pacer: Pacer) (logger: Logger) : YouTubeMusicLo
             let stopwatch = Stopwatch.StartNew()
             let! (result, status) = fetch client listId
             let statusField = match status with Some code -> I code | None -> Null
-            logger.Emit Debug "youtube.lookup"
-                [ "number", I number; "elapsed_ms", I (int stopwatch.ElapsedMilliseconds); "status", statusField ]
+            logger.Emit Debug Log.Event.YouTubeLookup
+                [ Log.Field.Number, I number; Log.Field.ElapsedMs, I (int stopwatch.ElapsedMilliseconds); Log.Field.Status, statusField ]
             return result
         } }

@@ -69,7 +69,7 @@ dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- discover
 dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- resolve
 ```
 
-Or run a published binary with the same arguments. Any other argument prints a usage line and exits with code 1.
+Or run a published binary with the same arguments. A single unknown argument prints `unknown command '<argument>'` followed by the usage line. No argument, or more than one, prints only the usage line. Both exit with code 1.
 
 ### Docker
 
@@ -116,7 +116,7 @@ Useful events:
 
 | Event | Meaning |
 |-------|---------|
-| `run.start` / `run.end` | Start and end of a run, with the outcome and exit code. |
+| `run.start` / `run.end` | Start and end of a run, with the outcome and exit code. If closing the browser failed after the run finished, `run.end` is a warning with `dispose_exception` and `dispose_message`; the exit code still says what was committed. |
 | `resolve.queue` | Number of records queued for resolution. |
 | `config.error` | Configuration is invalid; the message lists the problems. |
 | `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
@@ -135,7 +135,7 @@ Useful events:
 | `github.request` (debug) | Each GitHub REST call: `method`, `path` (no query string), `status`, `elapsed_ms`. |
 | `youtube.lookup` (debug) | Each YouTube Music playlist page fetch: `number`, `status`, `elapsed_ms`. The page itself is never logged. |
 | `push.ok` / `push.skip` / `push.conflict` | Commit made, skipped because nothing changed, or rejected because the file changed underneath. |
-| `run.fatal` | Unexpected error; the exception type and message are logged. |
+| `run.fatal` | Unexpected error; the exception type and message are logged. If closing the browser also failed after that error, `dispose_exception` and `dispose_message` describe the second failure. |
 
 The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links), `browser_unavailable` and `youtube_unresolved` (a YouTube Music playlist page that changed: no single browse ID, or not the album asked for). `record.fail` also has `stage`: `linkfire` or `youtube`. A single 404 from YouTube Music is not a stop: the field stays null and `record.youtube_unresolved` is logged. Three 404s in a row in one run stop it as `youtube_unresolved`.
 

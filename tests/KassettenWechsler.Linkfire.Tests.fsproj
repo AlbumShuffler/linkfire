@@ -19,9 +19,11 @@
     <Compile Include="ResolutionTests.fs" />
     <Compile Include="ConfigTests.fs" />
     <Compile Include="OutcomeTests.fs" />
+    <Compile Include="LogNamesTests.fs" />
     <Compile Include="ConsoleLoggerTests.fs" />
     <Compile Include="GitHubStoreTests.fs" />
     <Compile Include="TestSupport.fs" />
+    <Compile Include="ProgramTests.fs" />
     <Compile Include="DiscoverPipelineTests.fs" />
     <Compile Include="ResolvePipelineTests.fs" />
     <Compile Include="LinkfireBrowserTests.fs" />

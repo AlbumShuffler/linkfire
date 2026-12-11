@@ -13,12 +13,6 @@ let private rank (level: Level) : int =
     | Info -> 1
     | Warning -> 2
 
-let private levelName (level: Level) : string =
-    match level with
-    | Debug -> "debug"
-    | Info -> "info"
-    | Warning -> "warning"
-
 let private options =
     let o = JsonSerializerOptions()
     o.Encoder <- JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -31,16 +25,14 @@ let private toNode (value: LogValue) : JsonNode =
     | B flag -> JsonValue.Create flag :> JsonNode
     | Null -> null
 
-let private timestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-
 /// One JSON object per line on stdout. Events below minLevel are dropped.
 let create (minLevel: Level) : Logger =
     let emit (level: Level) (event: string) (fields: (string * LogValue) list) =
         if rank level >= rank minLevel then
             let line = JsonObject()
-            line.["ts"] <- JsonValue.Create (DateTimeOffset.UtcNow.ToString(timestampFormat, CultureInfo.InvariantCulture)) :> JsonNode
-            line.["level"] <- JsonValue.Create (levelName level) :> JsonNode
-            line.["event"] <- JsonValue.Create event :> JsonNode
+            line.[Log.Field.Ts] <- JsonValue.Create (DateTimeOffset.UtcNow.ToString(Log.timestampFormat, CultureInfo.InvariantCulture)) :> JsonNode
+            line.[Log.Field.Level] <- JsonValue.Create (Log.levelName level) :> JsonNode
+            line.[Log.Field.Event] <- JsonValue.Create event :> JsonNode
             for (key, value) in fields do
                 line.[key] <- toNode value
             Console.Out.WriteLine(line.ToJsonString options)
