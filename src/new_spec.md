@@ -94,10 +94,12 @@ Before any processing, the stored file is validated. A failure aborts the run wi
 
 Before merging, the freshly scraped candidate set is validated. Any of the following aborts the whole crawl with no repository change and exit code 1:
 
-- An entry cannot be parsed: a missing or blank title or description, a missing episode number, or an entry with neither a Linkfire link nor a provider link.
+- An entry cannot be parsed: a missing or blank title or description, or an entry with neither a Linkfire link nor a provider link.
 - The same `number` appears more than once within the crawl.
 - A catalogue page contains entries but none of them can be parsed.
 - An empty candidate set (no entries at all) is never written, so the reconciliation cannot delete the whole repository file.
+
+An entry that has a title but no episode number (for example a seasonal special) is not an error. It is skipped, logged, and never stored. If a stored record's entry loses its number on the site, the record is deleted like an entry that is no longer listed, and comes back once the number returns.
 
 ### 3.3 Diff / merge rules (by `number`)
 

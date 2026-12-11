@@ -23,8 +23,11 @@ let pageHtml (entries: string list) : string =
 let linkEntry (number: int) (title: string) (url: string) : string =
     $"""<div id="detail{number}"><h3>{title}</h3><h4>Folge {number}: Test</h4><h5>Inhalt</h5><p>Beschreibung {number}</p><a href="{url}"><span>Jetzt anhören</span></a></div>"""
 
+/// Serves `pages` in order from the catalogue's first page; any other index gets an empty page.
 let pagesFetch (pages: string list) : CatalogueFetch =
-    fun index -> Task.FromResult(Ok (if index < pages.Length then List.item index pages else emptyPage))
+    fun index ->
+        let position = index - Catalogue.TkkgCatalogue.firstPage
+        Task.FromResult(Ok (if position >= 0 && position < pages.Length then List.item position pages else emptyPage))
 
 /// Fails the test if a run calls YouTube where the test expects no lookup.
 let noYouTube : YouTubeMusicLookup =

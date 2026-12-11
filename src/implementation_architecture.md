@@ -225,14 +225,16 @@ Reasoning:
 - `new_architecture.md` §1 ("selectors in config") and §3.2 are superseded for the catalogue. `[Accepted]` via this decision.
 
 Hardcoded constants (unchanged from the port unless marked):
-- Page URL: `https://www.tkkg.de/produkte/hoerspiele?page=N`, N from 0. Exposed as `pageUrl : int -> string` so the adapter uses the same string.
+- Page URL: `https://www.tkkg.de/produkte/hoerspiele?page=N`, N from `firstPage` = 1 (ADR-64). Exposed as `pageUrl : int -> string` so the adapter uses the same string.
 - Markers: `LIST START` / `LIST END` HTML comments.
 - Entry: `div[starts-with(@id,'detail')]`; title `.//h3`; number `.//h4` (first 3-digit group); description `.//h5[normalize-space(text())='Inhalt']/following-sibling::p[1]`.
 - Linkfire button: `.//span[normalize-space(.)='Jetzt anhören']`; its parent anchor's `href`. Note the `.//` prefix: the original retriever used `//span` (whole document), which is a bug; the port's scoped version is correct. `[Accepted]` (matches §7 of new_spec via decision 7)
 - Provider hosts: moved to `Core/Providers.fs` so Resolve can share them (§5.3). No ignore list (ADR-31).
 - Text normalisation: `WebUtility.HtmlDecode` then `Trim()`. `Trim` is new. `[Proposed]`
 
-Pagination (decision 6): fetch `?page=0`, `?page=1`, … Stop when a page has no entries and no errors (end). A page with errors is a failure. A page whose entries all have numbers already seen stops the crawl. Any error or duplicate number fails the whole crawl. Keep `crawl` as ported.
+Pagination (decision 6, amended by ADR-64): fetch `?page=1`, `?page=2`, … The site numbers its pages from 1 and serves `?page=0` as a copy of `?page=1`. Stop when a page has no entries and no skipped entries (end). A page with errors is a failure. A page whose entries all have numbers already seen and whose skipped entries all have titles already seen stops the crawl. Any error or duplicate number fails the whole crawl.
+
+Skipped entries (ADR-39, ADR-63): an entry is skipped, logged as `discover.skip` and never stored when its title is blacklisted (`reason` = `blacklisted`) or when it has a title but no episode number (`reason` = `no_episode_number`). An entry without a title, or with more than one number heading, is still an error.
 
 Retries: **remove** the 5×5 s retry loop from the ported `fetchPageHttp`. The non-goal in `new_spec.md` §5 rules out in-process retry; the weekly scheduler re-runs on failure. `[Accepted]`; confirmed by the user, retries may return in a later version.
 
@@ -386,7 +388,7 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 | `catalogue.page` | debug | discover | `page` (index), `url`, `entries` (count), `errors` (count), `elapsed_ms` |
 | `discover.crawl.ok` | info | discover | `entries` (count) |
 | `discover.crawl.fail` | warning | discover | `errors` (count), `messages` (error strings joined with "; ") |
-| `discover.skip` | info | discover | `number` (int or null), `title` (blacklisted catalogue entry, ADR-39) |
+| `discover.skip` | info | discover | `number` (int or null), `title`, `reason` (`blacklisted`, ADR-39, or `no_episode_number`, ADR-63) |
 | `discover.entry` | debug | discover | `number`, `title` |
 | `discover.validate.fail` | warning | discover | `errors` (list of strings) |
 | `discover.reconcile` | debug | discover | `number`, `case` (one per number, `MergeCase` name in snake_case) |
@@ -480,7 +482,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-04 | Resolve stops on any `ResolveError`; pushes partial results if ≥1 success; exit 2/3 | Accepted | |
 | ADR-05 | Discover reconciles the full catalogue by `Number`; absent records deleted; Linkfire URL change clears links and `LastChecked` | Accepted | spec §3.3 |
 | ADR-06 | Discover uses HTTP + HtmlAgilityPack only; Playwright is for Resolve only | Accepted | corrects v0.1 |
-| ADR-07 | Pagination `?page=N` from 0; stop at empty page or all-seen page | Accepted | |
+| ADR-07 | Pagination `?page=N` from 0; stop at empty page or all-seen page | Superseded by ADR-64 | |
 | ADR-08 | Linkfire-sourced iff the "Jetzt anhören" span is in the entry; Discover never calls Linkfire | Accepted | |
 | ADR-09 | Names: `KassettenWechsler.Linkfire`, `src/KassettenWechsler.Linkfire.fsproj`, `tests/KassettenWechsler.Linkfire.Tests.fsproj` | Accepted | never `AlbumShuffler` |
 | ADR-10 | Old `LinkfireRecord` and superseded docs (`spec.md`, `architecture.md`, `todos.md`, `README.md`) removed | Accepted | |
@@ -507,7 +509,7 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-31 | Providers are exactly Spotify (`open.spotify.com`), Apple Music (`music.apple.com`, `geo.music.apple.com`, `geo.itunes.apple.com`), Amazon Music (`music.amazon.com`, `music.amazon.de`) and Deezer (`www.deezer.com`). A URL matches only by exact https host, never by string prefix. No ignore list. Applies to catalogue and Linkfire links alike | Accepted | user decision; supersedes ADR-29 |
 | ADR-32 | Stored JSON is strict: every record key must be present (nullable keys as explicit `null`); a missing key is `Malformed` (fail fast, no write). `[]` is a valid empty file. Refines ADR-25 | Accepted | user decision |
 | ADR-33 | Accepted risk: a browser crash that takes the process down ends the run without a write. No partial-push logic for mid-run `BrowserUnavailable` | Accepted | user decision for this version |
-| ADR-34 | Accepted risk: catalogue fail-fast. A blank description, missing episode number, duplicate number or an empty page with errors fails the whole crawl with no write. No leniency | Accepted | user decision |
+| ADR-34 | Accepted risk: catalogue fail-fast. A blank description, missing episode number, duplicate number or an empty page with errors fails the whole crawl with no write. No leniency | Accepted, amended by ADR-63 | user decision; a missing episode number is now a skip |
 | ADR-35 | Accepted risk: non-timeout Playwright failures during navigation map to `Timeout` (current behaviour kept) | Accepted | user decision |
 | ADR-36 | Real-browser smoke test of `LinkfireBrowser` is postponed; not attempted | Accepted | user decision |
 | ADR-37 | Browser failures keep the category `Timeout`, and `Timeout` carries a `detail` string (stage, exception type, message). `LinkfireResolver.Resolve` takes the episode number as well as the URL so the adapter can log `resolve.navigate` with it. Logs only; no change to outcomes or exit codes | Proposed | refines ADR-35; logging brief |
@@ -536,6 +538,8 @@ Out of scope for automated tests: live tkkg.de, live GitHub, live Linkfire, real
 | ADR-60 | The YouTube Music host and URL forms are defined once, in `Core.YouTubeMusic` (`Host`, `browseUrl`, `playlistUrl`). The provider table, `Catalogue.YouTubeMusicPage` and `Adapters.YouTubeMusicHttp` use them. Hosts exist only in the provider table | Accepted | user decision; provider_links_design §6 |
 | ADR-61 | Guards for the single definition: FS0025 (incomplete match) is a compile error in `src`. Tests: G1 stored keys equal the encoded keys in order; G2 `Provider` cases equal the table (reflection in tests only); G3 the table owns every `ProviderLinks` slot; G4 hosts are unique and classify into their slot | Accepted | user decision; provider_links_design §9 |
 | ADR-62 | No magic strings. A literal whose meaning is shared or matched elsewhere (log event and field names, env var names, tags, JSON keys, hosts, URLs, selectors, patterns, headers, timeouts) has one named home in the module that owns the concept; a value used by two modules lives in the lower one. No general `Constants` module. Log event and field names live in `Log` (`Log.Event`, `Log.Field`), next to the `Logger` port, and every `Logger.Emit` call and field list uses them; a test pins every name. Closed sets of tags are unions with one name function (`Service`, `SkipReason`, `DropReason`, `LoadStage`). Message sentences built in one place stay inline. Supersedes "Log event names: emit sites" in provider_links_design §4.3 and moves the record keys from `Core.RecordCodec` to `RecordKeys` (`Core/RecordKeys.fs`, compiled right after `Model.fs`, so Model stays types-only). The log `ts` format is `Log.timestampFormat`, separate from the storage format `Core.RecordCodec.timestampFormat` (same value today; the two contracts may change independently). `Config` parses `LOG_LEVEL` with `Log.levelName`, so the accepted values are the logged level names. Command names are literals in `Program.Command`, used by `name`, `tryParse` and the usage line | Accepted | user decision: no magic strings; constants live with their owning module; log names in the log module |
+| ADR-63 | A catalogue entry with a title but no episode number (a seasonal special) is skipped and logged as `discover.skip` with `reason` = `no_episode_number`; it is never stored. Blacklisted titles log `reason` = `blacklisted`. Amends ADR-34 for missing numbers only | Accepted | user decision: seasonal releases appear every year and the site data is not ours to fix |
+| ADR-64 | The catalogue crawl starts at `?page=1` (`TkkgCatalogue.firstPage`). tkkg.de numbers its pages from 1 and serves `?page=0` as a copy of `?page=1`, so a crawl from 0 took page 1 for a repeat and stopped after the first page; `discover` would then have deleted every record listed on later pages. The repeat check also compares skipped titles, so a repeated page of skipped entries ends the crawl. The live crawl test requires at least two pages with entries | Proposed | supersedes ADR-07; found by the live test on 2026-12-11 |
 
 ---
 

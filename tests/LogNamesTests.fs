@@ -103,6 +103,9 @@ let ``logged tag values are pinned`` () =
     [ Service.Linkfire; Service.YouTube ] |> List.map Service.name |> should equal [ "linkfire"; "youtube" ]
     [ NoChanges; QueueEmpty ] |> List.map skipReasonName |> should equal [ "no changes"; "queue empty" ]
     Core.YouTubeMusic.dropReasonName Core.YouTubeMusic.UnsupportedForm |> should equal "unsupported_form"
+    [ Catalogue.TkkgCatalogue.Blacklisted; Catalogue.TkkgCatalogue.NoEpisodeNumber ]
+    |> List.map Catalogue.TkkgCatalogue.entrySkipReasonName
+    |> should equal [ "blacklisted"; "no_episode_number" ]
     Pipelines.YouTubeStep.NotFoundReason |> should equal "not_found"
     Log.timestampFormat |> should equal "yyyy-MM-dd'T'HH:mm:ss'Z'"
 

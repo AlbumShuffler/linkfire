@@ -95,19 +95,69 @@ let ``an http linkfire href is kept by the parser and rejected by candidate vali
     | Ok _ -> failwith "expected validation to reject the http linkfire url"
 
 [<Fact>]
-let ``entry without an episode number is reported as an error`` () =
+let ``entry without an episode number is skipped without an error`` () =
     let entry = """<div id="detail1"><h3>Titel</h3><h4>ohne Nummer</h4><h5>Inhalt</h5><p>Text</p><a href="https://open.spotify.com/album/x">x</a></div>"""
     let page = parsePage (pageOf [ entry ])
 
     page.Entries |> should be Empty
+    page.Errors |> should be Empty
+    page.Skipped |> should equal [ { Number = None; Title = "Titel"; Reason = NoEpisodeNumber } ]
+
+[<Fact>]
+let ``entry without a number heading is skipped without an error`` () =
+    let entry = """<div id="detail0"><h3>Die Jagd nach dem Luxusadventskalender</h3><h5>Inhalt</h5><p>Text</p><a href="https://linkfire.com/advent"><span>Jetzt anhören</span></a></div>"""
+    let page = parsePage (pageOf [ entry; linkEntry "243" "https://linkfire.com/tkkg-243" ])
+
+    page.Errors |> should be Empty
+    page.Entries |> List.map _.Number |> should equal [ 243 ]
+    page.Skipped |> should equal [ { Number = None; Title = "Die Jagd nach dem Luxusadventskalender"; Reason = NoEpisodeNumber } ]
+
+[<Fact>]
+let ``entry without a title and without a number is an error, not a skip`` () =
+    let entry = """<div id="detail1"><h5>Inhalt</h5><p>Text</p><a href="https://open.spotify.com/album/x">x</a></div>"""
+    let page = parsePage (pageOf [ entry ])
+
+    page.Skipped |> should be Empty
     page.Errors |> should haveLength 1
+
+[<Fact>]
+let ``entry with two number headings is an error, not a skip`` () =
+    let entry = """<div id="detail1"><h3>Titel</h3><h4>Folge 241</h4><h4>Folge 242</h4><h5>Inhalt</h5><p>Text</p><a href="https://open.spotify.com/album/x">x</a></div>"""
+    let page = parsePage (pageOf [ entry ])
+
+    page.Skipped |> should be Empty
+    page.Errors |> should haveLength 1
+
+[<Fact>]
+let ``crawl starts at page 1 because the site serves page 0 and page 1 alike`` () =
+    let requested = ResizeArray<int>()
+    let fetch (index: int) =
+        requested.Add index
+        Task.FromResult(Ok emptyPage)
+
+    (crawl fetch).Result |> ignore
+
+    firstPage |> should equal 1
+    List.ofSeq requested |> should equal [ 1 ]
+
+[<Fact>]
+let ``crawl stops when the site repeats a page whose only entries are skipped`` () =
+    let special = """<div id="detail0"><h3>Sonderfolge</h3><h4>TKKG Hörspiel</h4><h5>Inhalt</h5><p>Text</p><a href="https://linkfire.com/s"><span>Jetzt anhören</span></a></div>"""
+    let fetch (index: int) =
+        Task.FromResult(
+            match index with
+            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | _ when index < 1000 -> Ok (pageOf [ special ])
+            | _ -> failwith "the crawl did not stop at the repeated page")
+
+    Expect.equal (Ok [ 241 ]) ((crawl fetch).Result |> Result.map (List.map _.Number))
 
 [<Fact>]
 let ``crawl stops at the first page without entries`` () =
     let fetch (index: int) =
         Task.FromResult(
             match index with
-            | 0 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
             | _ -> Ok emptyPage)
 
     let entries = (crawl fetch).Result |> expectOk
@@ -125,8 +175,8 @@ let ``crawl stops when the site repeats the entries of an earlier page`` () =
 
 [<Fact>]
 let ``crawl fails when a page contains an invalid entry`` () =
-    let broken = """<div id="detail1"><h3>Titel</h3><h5>Inhalt</h5><p>Text</p><a href="https://open.spotify.com/album/x">x</a></div>"""
-    let fetch (index: int) = Task.FromResult(Ok (if index = 0 then pageOf [ broken ] else emptyPage))
+    let broken = """<div id="detail1"><h3>Titel</h3><h4>Folge 241</h4><a href="https://open.spotify.com/album/x">x</a></div>"""
+    let fetch (index: int) = Task.FromResult(Ok (if index = 1 then pageOf [ broken ] else emptyPage))
 
     (crawl fetch).Result |> Result.isError |> should equal true
 
@@ -141,8 +191,8 @@ let ``crawl fails when the same number appears on two pages`` () =
     let fetch (index: int) =
         Task.FromResult(
             match index with
-            | 0 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/a" ])
-            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/a"; linkEntry "242" "https://linkfire.com/b" ])
+            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/a" ])
+            | 2 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/a"; linkEntry "242" "https://linkfire.com/b" ])
             | _ -> Ok emptyPage)
 
     (crawl fetch).Result |> Result.isError |> should equal true
@@ -152,14 +202,14 @@ let ``crawlObserved reports every attempted page in order, including the stop pa
     let fetch (index: int) =
         Task.FromResult(
             match index with
-            | 0 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
             | _ -> Ok emptyPage)
     let reports = ResizeArray<PageReport>()
 
     (crawlObserved (fun () -> System.DateTimeOffset.UnixEpoch) reports.Add fetch).Result |> expectOk |> ignore
 
-    reports |> List.ofSeq |> List.map (fun r -> r.Page, r.Entries, r.Errors) |> should equal [ 0, 1, 0; 1, 0, 0 ]
-    reports.[0].Url |> should equal "https://www.tkkg.de/produkte/hoerspiele?page=0"
+    reports |> List.ofSeq |> List.map (fun r -> r.Page, r.Entries, r.Errors) |> should equal [ 1, 1, 0; 2, 0, 0 ]
+    reports.[0].Url |> should equal "https://www.tkkg.de/produkte/hoerspiele?page=1"
 
 let private titledEntry (number: string) (title: string) (href: string) =
     $"""<div id="detail{number}"><h3>{title}</h3><h4>Folge {number}: Test</h4><h5>Inhalt</h5><p>Beschreibung {number}</p><a href="{href}"><span>Jetzt anhören</span></a></div>"""
@@ -172,14 +222,14 @@ let ``blacklisted live album with trailing space is skipped and the regular epis
 
     page.Errors |> should be Empty
     page.Entries |> List.map (fun e -> e.Number, e.Title) |> should equal [ 236, "Schatten aus der Unterwelt" ]
-    page.Skipped |> should equal [ { Number = Some 236; Title = "Schatten aus der Unterwelt – das Live-Album" } ]
+    page.Skipped |> should equal [ { Number = Some 236; Title = "Schatten aus der Unterwelt – das Live-Album"; Reason = Blacklisted } ]
 
 [<Fact>]
 let ``blacklisted Weihnachtsgeiseln is skipped and Vollgas ins Verderben 239 passes the crawl without a duplicate error`` () =
     let page =
         pageOf [ titledEntry "239" "Die Weihnachtsgeiseln " "https://linkfire.com/xmas"
                  titledEntry "239" "Vollgas ins Verderben" "https://linkfire.com/vollgas" ]
-    let fetch (index: int) = Task.FromResult(Ok (if index = 0 then page else emptyPage))
+    let fetch (index: int) = Task.FromResult(Ok (if index = 1 then page else emptyPage))
 
     let parsed = parsePage page
     parsed.Errors |> should be Empty
@@ -191,7 +241,7 @@ let ``blacklisted title is matched after trimming surrounding whitespace`` () =
     let page = parsePage (pageOf [ titledEntry "239" "  Die Weihnachtsgeiseln  " "https://linkfire.com/xmas" ])
 
     page.Entries |> should be Empty
-    page.Skipped |> should equal [ { Number = Some 239; Title = "Die Weihnachtsgeiseln" } ]
+    page.Skipped |> should equal [ { Number = Some 239; Title = "Die Weihnachtsgeiseln"; Reason = Blacklisted } ]
 
 [<Fact>]
 let ``title that merely contains a blacklisted title is not skipped`` () =
@@ -215,15 +265,15 @@ let ``blacklisted entry with an unparseable number is skipped without an error``
 
     page.Errors |> should be Empty
     page.Entries |> should be Empty
-    page.Skipped |> should equal [ { Number = None; Title = "Die Weihnachtsgeiseln" } ]
+    page.Skipped |> should equal [ { Number = None; Title = "Die Weihnachtsgeiseln"; Reason = Blacklisted } ]
 
 [<Fact>]
 let ``crawl continues past a page whose only entries are skipped`` () =
     let fetch (index: int) =
         Task.FromResult(
             match index with
-            | 0 -> Ok (pageOf [ titledEntry "239" "Die Weihnachtsgeiseln" "https://linkfire.com/xmas" ])
-            | 1 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
+            | 1 -> Ok (pageOf [ titledEntry "239" "Die Weihnachtsgeiseln" "https://linkfire.com/xmas" ])
+            | 2 -> Ok (pageOf [ linkEntry "241" "https://linkfire.com/tkkg-241" ])
             | _ -> Ok emptyPage)
 
     Expect.equal (Ok [ 241 ]) ((crawl fetch).Result |> Result.map (List.map _.Number))

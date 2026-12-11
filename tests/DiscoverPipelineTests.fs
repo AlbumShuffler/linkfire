@@ -133,7 +133,7 @@ let ``a crawl failure names the failing page in discover.crawl.fail`` () =
 
     let fail = events () |> List.find (fun e -> e.Event = Log.Event.DiscoverCrawlFail)
     fail.Fields |> List.contains (Log.Field.Errors, I 1) |> should equal true
-    fail.Fields |> List.contains (Log.Field.Messages, S "page 0: network down") |> should equal true
+    fail.Fields |> List.contains (Log.Field.Messages, S "page 1: network down") |> should equal true
 
 [<Fact>]
 let ``discover.delete names the deleted numbers`` () =
@@ -173,8 +173,8 @@ let ``blacklisted catalogue entries are logged as discover.skip and the rest is 
     outcome |> should equal (Pushed "commit-7")
     let skips = events () |> List.filter (fun e -> e.Event = Log.Event.DiscoverSkip)
     skips |> List.map _.Lvl |> should equal [ Info; Info ]
-    skips |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 236; Log.Field.Title, S "Schatten aus der Unterwelt – das Live-Album" ]
-                                                 [ Log.Field.Number, I 239; Log.Field.Title, S "Die Weihnachtsgeiseln" ] ]
+    skips |> List.map _.Fields |> should equal [ [ Log.Field.Number, I 236; Log.Field.Title, S "Schatten aus der Unterwelt – das Live-Album"; Log.Field.Reason, S "blacklisted" ]
+                                                 [ Log.Field.Number, I 239; Log.Field.Title, S "Die Weihnachtsgeiseln"; Log.Field.Reason, S "blacklisted" ] ]
     let write = store.Writes () |> List.exactlyOne
     write.Records |> List.map (fun r -> r.Number, r.Title) |> should equal [ 236, "Schatten aus der Unterwelt"; 239, "Vollgas ins Verderben" ]
 
@@ -186,15 +186,28 @@ let ``catalogue.page reports each page's fields and the time its fetch took`` ()
     let pages = pagesFetch [ pageHtml [ linkEntry 241 "Titel 241" url241 ] ]
     let fetchMs = [ 250.0; 40.0 ]
     let slowFetch (index: int) =
-        time.Value <- time.Value.AddMilliseconds(List.item index fetchMs)
+        time.Value <- time.Value.AddMilliseconds(List.item (index - Catalogue.TkkgCatalogue.firstPage) fetchMs)
         pages index
     let logger, events = collectingLogger ()
 
     (Pipelines.Discover.run { FetchPage = slowFetch; Store = store.Store; YouTube = noYouTube; Clock = clock; Log = logger }).Result |> ignore
 
     events () |> List.filter (fun e -> e.Event = Log.Event.CataloguePage) |> List.map _.Fields
-    |> should equal [ [ Log.Field.Page, I 0; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=0"; Log.Field.Entries, I 1; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 250 ]
-                      [ Log.Field.Page, I 1; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=1"; Log.Field.Entries, I 0; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 40 ] ]
+    |> should equal [ [ Log.Field.Page, I 1; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=1"; Log.Field.Entries, I 1; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 250 ]
+                      [ Log.Field.Page, I 2; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=2"; Log.Field.Entries, I 0; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 40 ] ]
+
+[<Fact>]
+let ``a catalogue entry without an episode number is logged as discover.skip and not written`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-9")
+    let special = """<div id="detail0"><h3>Die Jagd nach dem Luxusadventskalender</h3><h4>TKKG Hörspiel</h4><h5>Inhalt</h5><p>Text</p><a href="https://linkfire.com/advent"><span>Jetzt anhören</span></a></div>"""
+    let page = pageHtml [ special; linkEntry 241 "Titel 241" url241 ]
+
+    let outcome, events = run (pagesFetch [ page ]) store
+
+    outcome |> should equal (Pushed "commit-9")
+    events () |> List.filter (fun e -> e.Event = Log.Event.DiscoverSkip) |> List.map (fun e -> e.Lvl, e.Fields)
+    |> should equal [ Info, [ Log.Field.Number, Null; Log.Field.Title, S "Die Jagd nach dem Luxusadventskalender"; Log.Field.Reason, S "no_episode_number" ] ]
+    store.Writes () |> List.exactlyOne |> _.Records |> List.map _.Number |> should equal [ 241 ]
 
 
 // YouTube Music step in Discover: the lookup is the only effect besides the catalogue and the store.

@@ -122,7 +122,7 @@ Useful events:
 | `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
 | `discover.delete` | Numbers of the records `discover` removed (only when something was removed). |
 | `discover.validate.fail` | Catalogue entries rejected before any write. |
-| `discover.skip` | A catalogue entry excluded by the title blacklist, with its `number` and `title`. |
+| `discover.skip` | A catalogue entry left out of the crawl, with its `number`, `title` and `reason`: `blacklisted` (the title is on the blacklist because the site data is wrong) or `no_episode_number` (an entry without an episode number, such as a seasonal special). |
 | `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
 | `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
 | `record.youtube_skip` / `record.youtube_unresolved` | A YouTube link was not an album link and was ignored (`skip`), or YouTube Music had no page for the album (`unresolved`, `reason = not_found`). |

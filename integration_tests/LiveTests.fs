@@ -11,12 +11,15 @@ open IntegrationTests.LiveSupport
 let private crawlTimeoutMs = 180000
 let private resolveTimeoutMs = 60000
 
+/// Pages the shared crawl attempted, in order.
+let private crawledPages = ResizeArray<Catalogue.TkkgCatalogue.PageReport>()
+
 /// One crawl per test run, shared by both tests so tkkg.de is fetched once. Forced only after requireLive.
 let private crawlOnce : Lazy<Task<Result<CandidateRecord list, string list>>> =
     lazy (
         task {
             use client = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
-            return! Catalogue.TkkgCatalogue.crawl (Adapters.TkkgHttp.fetchPage client)
+            return! Catalogue.TkkgCatalogue.crawlObserved (fun () -> DateTimeOffset.UtcNow) crawledPages.Add (Adapters.TkkgHttp.fetchPage client)
         })
 
 let private crawlErrorText (errors: string list) : string =
@@ -59,6 +62,9 @@ let ``tkkg catalogue crawl returns a structurally valid catalogue`` () : Task =
                       if e.LinkfireUrl.IsNone && Core.Providers.isEmpty e.Links then
                           $"entry %i{e.Number}: no Linkfire or provider link" ])
             Assert.True(violations.IsEmpty, String.concat "; " violations)
+            // A crawl that stops after one page would make discover delete every record from the later pages.
+            let pagesWithEntries = crawledPages |> Seq.filter (fun p -> p.Entries > 0) |> Seq.length
+            Assert.True(pagesWithEntries >= 2, $"only %i{pagesWithEntries} catalogue page(s) had entries; the crawl stopped early")
     }
 
 [<Fact>]

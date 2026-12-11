@@ -68,7 +68,8 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                   Log.Field.Errors, I page.Errors; Log.Field.ElapsedMs, I page.ElapsedMs ]
             for skipped in page.Skipped do
                 log Info Log.Event.DiscoverSkip
-                    [ Log.Field.Number, (match skipped.Number with Some n -> I n | None -> Null); Log.Field.Title, S skipped.Title ]
+                    [ Log.Field.Number, (match skipped.Number with Some n -> I n | None -> Null); Log.Field.Title, S skipped.Title
+                      Log.Field.Reason, S (Catalogue.TkkgCatalogue.entrySkipReasonName skipped.Reason) ]
         match! Catalogue.TkkgCatalogue.crawlObserved ports.Clock.UtcNow observePage ports.FetchPage with
         | Error errors ->
             log Warning Log.Event.DiscoverCrawlFail [ Log.Field.Errors, I errors.Length; Log.Field.Messages, S (joinErrors errors) ]
