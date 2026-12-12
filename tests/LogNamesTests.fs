@@ -113,6 +113,7 @@ let ``logged tag values are pinned`` () =
     |> List.map Catalogue.TkkgCatalogue.entrySkipReasonName
     |> should equal [ "blacklisted"; "no_episode_number" ]
     Pipelines.YouTubeStep.NotFoundReason |> should equal "not_found"
+    Pipelines.YouTubeStep.UnreadablePageReason |> should equal "unreadable_page"
     Log.timestampFormat |> should equal "yyyy-MM-dd'T'HH:mm:ss'Z'"
 
 [<Fact>]

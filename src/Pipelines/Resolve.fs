@@ -25,7 +25,7 @@ let private failRecord (ports: ResolvePorts) (record: Record) (url: string) (sta
 let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : Task<(Record * ResolveKind) list * ResolveError option> =
     let log = ports.Log.Emit
     let total = queue.Length
-    let rec step (remaining: (Record * string) list) (acc: (Record * ResolveKind) list) (consecutiveNotFound: int) =
+    let rec step (remaining: (Record * string) list) (acc: (Record * ResolveKind) list) =
         task {
             match remaining with
             | [] -> return List.rev acc, None
@@ -37,12 +37,13 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                     failRecord ports record url Service.Linkfire error (millisecondsBetween started (ports.Clock.UtcNow()))
                     return List.rev acc, Some error
                 | Ok links ->
-                    match! derive ports.YouTube record.Number consecutiveNotFound record.Links.YouTube (links.YouTube |> Option.map _.Url) with
+                    match! derive ports.YouTube record.Number record.Links.YouTube (links.YouTube |> Option.map _.Url) with
                     | Error error ->
                         failRecord ports record url Service.YouTube error (millisecondsBetween started (ports.Clock.UtcNow()))
                         return List.rev acc, Some error
-                    | Ok (derivation, notFound) ->
-                        // A 404 for a changed list id must not null-preserve the stored browse URL: it belongs to another album.
+                    | Ok derivation ->
+                        // A cleared stored link must not come back through null-preservation; a kept one does, and the
+                        // record is then Retained (ADR-73).
                         let youtube, baseRecord =
                             match derivation with
                             | Derived link -> link, record
@@ -52,6 +53,10 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                             | NotFound ->
                                 log Warning Log.Event.RecordYouTubeUnresolved [ Log.Field.Number, I record.Number; Log.Field.Reason, S NotFoundReason ]
                                 None, { record with Links.YouTube = None }
+                            | Unreadable (detail, kept) ->
+                                log Warning Log.Event.RecordYouTubeUnresolved
+                                    [ Log.Field.Number, I record.Number; Log.Field.Reason, S UnreadablePageReason; Log.Field.Detail, S detail ]
+                                None, { record with Links.YouTube = kept }
                         let finished = ports.Clock.UtcNow()
                         let elapsed = millisecondsBetween started finished
                         let resolvedLinks = { links with ProviderLinks.YouTube = youtube }
@@ -64,9 +69,9 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                         | Retained kept ->
                             log Info Log.Event.RecordRetain [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Kept, S (Log.listValue kept) ]
                         log Info Log.Event.ResolveProgress [ Log.Field.Done, I (acc.Length + 1); Log.Field.Total, I total ]
-                        return! step rest ((updated, kind) :: acc) notFound
+                        return! step rest ((updated, kind) :: acc)
         }
-    step queue [] 0
+    step queue []
 
 /// RecheckDays is the re-check window (ADR-69): only records never checked or checked at least that many days ago are due.
 /// MaxRecords is the per-run cap (ADR-71): at most that many due records are resolved; the rest wait for a later run.

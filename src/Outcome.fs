@@ -77,7 +77,7 @@ let resolveErrorText (error: ResolveError) : string =
     | ClientError status -> $"Linkfire client error (HTTP %i{status})"
     | Extraction detail -> $"Linkfire page could not be extracted: %s{detail}"
     | BrowserUnavailable detail -> $"browser unavailable: %s{detail}"
-    | YouTubeUnresolved detail -> $"YouTube Music page could not be read: %s{detail}"
+    | YouTubeUnresolved detail -> $"YouTube Music lookup failed: %s{detail}"
 
 /// The same categories as resolveErrorText, worded for the YouTube Music service. Used for YouTube lookups in Discover.
 let youtubeErrorText (error: ResolveError) : string =

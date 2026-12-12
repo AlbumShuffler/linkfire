@@ -55,7 +55,7 @@ Module `Catalogue/YouTubeMusicPage.fs`, pure:
 browseIdOf : albumListId: string -> html: string -> Result<string, string>
 ```
 
-Rules, in order; any failure is an `Error` (the caller maps it to `YouTubeUnresolved`, a stop):
+Rules, in order; any failure is an `Error`. The adapter maps it to `UnreadablePage`, a per-album warning that never stops the run (ADR-73 in implementation_architecture.md; before ADR-73 it was `YouTubeUnresolved`, a stop):
 1. Exactly one `rel="canonical"` link, and its href equals `https://music.youtube.com/playlist?list={albumListId}`. Missing, several, or naming another list id: error (changed page, or not the album asked for). Amended by ADR-72 (implementation_architecture.md): a canonical link to another album playlist URL (`OLAK5uy_…`) is accepted, because YouTube names the new list of a re-listed album as canonical.
 2. The raw HTML has exactly one distinct browse token `MPREb_[A-Za-z0-9_-]+`. The token must not be preceded or followed by a letter, digit or underscore (Unicode-aware, so `éMPREb_ABC` and `MPREb_ABCé` give no token); an escaped quote `\x22` before it counts as a boundary, and so does `"`. The token ends at the first character outside `[A-Za-z0-9_-]`, so `MPREb_ABC.def` gives `MPREb_ABC`. Zero, or two or more distinct tokens: error.
 
@@ -142,32 +142,37 @@ Stage R3 of `Pipelines/Resolve.fs` gets one extra step after the Linkfire call s
    AlbumPlaylist id:
      stored pair (url, listId) with listId = id  -> YouTube field = stored url, list id = id; NO request
      otherwise                                   -> port call YouTube.BrowseIdOf id   (§6.2)
-       Ok (Some browse)   -> field = browse, list id = id
-       Ok None (404)      -> field = None, list id = None, and the stored pair is cleared (no null-preservation)
+       Ok (BrowseId b)    -> field = browse, list id = id
+       Ok PlaylistNotFound (404)  -> field = None, list id = None, and the stored pair is cleared (no null-preservation)
+       Ok (UnreadablePage d)      -> field = None; logged with reason unreadable_page and detail d (ADR-73). A stored pair
+                                     for another list id is cleared; a stored link without a list id is kept (null-preservation,
+                                     record Retained)
 4. applyResolved (null-preservation over five provider fields; the YouTube field and its list id count as one pair)
 ```
 
 - `derive` takes the stored `YouTubeLink option` and returns `Derived of YouTubeLink option` (ADR-57, amends the ADR-53 signature). A stored link is reused only when it is `Some { Url = u; ListId = Some id }` and `id` equals the current list id.
 - The reuse key is the list id (ADR-55). A stored record that has a URL but no list id is never reused: it is looked up once and gets its list id written. A changed list id is looked up again.
 - A stored non-null browse URL is therefore not refetched while its list id is unchanged (ADR-48). A changed Linkfire link already triggers the reset in §4.
-- A 404 for a changed list id clears the stored pair. The stored value belongs to the other album, so null-preservation must not keep it.
+- A 404 or an unreadable page for a changed list id clears the stored pair. The stored value belongs to the other album, so null-preservation must not keep it. A 404 also clears a stored link without a list id: YouTube says the playlist does not exist. An unreadable page keeps a stored link without a list id: a page problem is no evidence against it (ADR-73).
 - Null-preservation applies to the YouTube pair. A kept YouTube value appears in `record.retain` `kept` as `youtube_music_url`. `youtube_list_id` is kept with it and is not listed.
 
-### 6.2 YouTube fetch: outcomes `[Proposed]` (ADR-47)
+### 6.2 YouTube fetch: outcomes `[Proposed]` (ADR-47, amended by ADR-73)
 
-Port `YouTubeMusicLookup.BrowseIdOf : albumListId -> Task<Result<string option, ResolveError>>` (§6.4). Mapping from the HTTP adapter:
+Port `YouTubeMusicLookup.BrowseIdOf : number -> albumListId -> Task<Result<BrowseLookup, ResolveError>>`, with `BrowseLookup = BrowseId of string | PlaylistNotFound | UnreadablePage of detail` (§6.4, ADR-73). Mapping from the HTTP adapter:
 
 | Condition | Result | Run |
 |-----------|--------|-----|
-| 200, `browseIdOf` returns `Ok id` | `Ok (Some id)` | continue |
-| 200, `browseIdOf` returns `Error` (no browse ID, several, canonical missing or for another album), or body larger than 5 MB | `Error (YouTubeUnresolved detail)` | stop (changed page) |
-| 404 | `Ok None` | continue; field null; `record.youtube_unresolved` (warning, `reason = not_found`). Third consecutive 404 in one run: stop as `YouTubeUnresolved` (ADR-47) |
+| 200, `browseIdOf` returns `Ok id` | `Ok (BrowseId id)` | continue |
+| 200, `browseIdOf` returns `Error` (no browse ID, several, canonical missing or not an album playlist), or body larger than 5 MB | `Ok (UnreadablePage detail)` | continue; field null; `record.youtube_unresolved` (warning, `reason = unreadable_page`, `detail`) (ADR-73) |
+| 404 | `Ok PlaylistNotFound` | continue; field null; `record.youtube_unresolved` (warning, `reason = not_found`), however many in a row (ADR-73) |
+| 2xx or 404 answered by another host after a redirect (consent or "sorry" page) | `Error (YouTubeUnresolved "redirected to <host>")` | stop (soft block) |
+| other unexpected status (for example an unfollowed 3xx) | `Error (YouTubeUnresolved detail)` | stop |
 | 401, 403, 429 | `Error (Blocked status)` | stop (ADR-04, §6 Block) |
 | 5xx | `Error (ServerError status)` | stop |
 | Other 4xx | `Error (ClientError status)` | stop |
 | Timeout, network failure, any exception | `Error (Timeout detail)` | stop; `detail` names stage `youtube` and the exception type |
 
-Why a single 404 does not stop the run: it is about one album, and the queue puts never-resolved records first. A per-album stop would hit the same record at the head of the queue every hour and block all later records, so a single 404 is a warning and the run goes on. Three consecutive 404s in one run (`NotFoundStopThreshold` = 3) stop it: a run of 404s points at the playlist endpoint itself, not one album. The counter lives in the run, counts only requests, is reset by any found page, and is not advanced by other errors (those stop the run at once). A changed page is different: it is the systemic case (every album fails the same way). OQ-Y2 is answered: a changed page stops the run as `YouTubeUnresolved`, as ADR-47 records. A persistent YouTube stop freezes Resolve on the same record, because that record stays oldest in the queue; the README operator notes say so.
+Why a missing or unreadable page does not stop the run (ADR-73, user decision 2026-12-12, which replaces the earlier answer to OQ-Y2 and the three-404 threshold): it is about one album, and the queue puts never-resolved records first. A per-album stop would hit the same record at the head of the queue every hour and block all later records. Episode 225 did exactly that: its playlist page has `<link rel="canonical" href="undefined">`, most likely because the album is not available on YouTube Music. So a 404 and an unreadable page are warnings, and the run goes on. A run stops only when a request fails: blocked, timed out, 5xx, other 4xx, or an unexpected status. The cost: if YouTube changes its page for every album, each record of the run is stored without its YouTube link and a warning is logged for each, and the next re-check after a fix restores the links. A persistent YouTube stop (blocked, timeouts) still freezes Resolve on the same record, because that record stays oldest in the queue; the README operator notes say so.
 
 On a stop, the current record is not resolved, so it keeps its old values. Earlier records follow the existing partial-push rules (§4.2 of `new_spec.md`). `record.fail` gets a `stage` field (§6.4).
 
@@ -175,7 +180,7 @@ On a stop, the current record is not resolved, so it keeps its old values. Earli
 
 - One shared `Adapters.Pacer` (created in `Program.fs` with `LINKFIRE_PAUSE_MS`, for both commands) gates every external request of the run: each Linkfire navigation and each YouTube page fetch. It waits before every request except the first of the run. This replaces the `navigations` counter in `Adapters/LinkfireBrowser.fs` (`Session`). An invalid `LINKFIRE_PAUSE_MS` is a configuration error for both commands (ADR-54).
 - Cost: a record that needs a fetch adds one pause (default 60 s). OQ-Y3 answered: accepted, no separate pause setting.
-- YouTube HTTP: GET only, timeout 30 s, one request per record at most, no retry (ADR-22). The response body is read up to 5 MB (`maxBodyBytes`); a larger body is a changed page (`YouTubeUnresolved`). The User-Agent is a normal browser string. No cookie container, no UA rotation, and no bypass of a 401/403/429: those always stop the run (spec §5, bot-detection non-goal).
+- YouTube HTTP: GET only, timeout 30 s, one request per record at most, no retry (ADR-22). The response body is read up to 5 MB (`maxBodyBytes`); a larger body is an unreadable page (`UnreadablePage`, ADR-73). The User-Agent is a normal browser string. No cookie container, no UA rotation, and no bypass of a 401/403/429: those always stop the run (spec §5, bot-detection non-goal).
 
 ### 6.4 Port, adapter and wiring
 
@@ -203,14 +208,14 @@ On a stop, the current record is not resolved, so it keeps its old values. Earli
 | `resolve.navigate` | debug | resolve | add `target`: `linkfire` or `youtube` |
 | `youtube.lookup` | debug | resolve, discover | new. `number`, `elapsed_ms`, `status` (int or null) |
 | `record.youtube_skip` | info | resolve | new. `number`, `reason` = `unsupported_form` |
-| `record.youtube_unresolved` | warning | resolve | new. `number`, `reason` = `not_found` (404 only) |
+| `record.youtube_unresolved` | warning | resolve | new. `number`, `reason` = `not_found` (404) or `unreadable_page` (with `detail`, the parser's message; ADR-73) |
 | `discover.youtube_skip` | info | discover | new. `number`, `reason` = `unsupported_form` |
-| `discover.youtube_unresolved` | warning | discover | new. `number`, `reason` = `not_found` (404 only) |
+| `discover.youtube_unresolved` | warning | discover | new. `number`, `reason` = `not_found` (404) or `unreadable_page` (with `detail`; ADR-73) |
 | `discover.youtube_fail` | warning | discover | new. `number`, `kind`, `status`, `detail`; the run stops with nothing written |
 | `record.fail` | warning | resolve | add `stage`: `linkfire` or `youtube` |
 | `record.ok`, `record.retain` | info | resolve | unchanged; the YouTube field appears in `fields` or `kept` |
 
-`unsupported_form` is the one reason for a link that is not usable: a watch, channel or search link, a `/playlist` without exactly one `OLAK5uy_` list id, or a non-https or foreign host. A changed page is not a log reason; it is `record.fail` / `discover.youtube_fail` with `kind = youtube_unresolved`.
+`unsupported_form` is the one reason for a link that is not usable: a watch, channel or search link, a `/playlist` without exactly one `OLAK5uy_` list id, or a non-https or foreign host. An unreadable page is `record.youtube_unresolved` / `discover.youtube_unresolved` with `reason = unreadable_page` (ADR-73). Only an unexpected HTTP status is `record.fail` / `discover.youtube_fail` with `kind = youtube_unresolved`.
 
 Never logged: the YouTube page body, the playlist URL with its tracking parameters, and HTML. The `number` identifies the album in logs.
 
@@ -225,9 +230,9 @@ Never logged: the YouTube page body, the playlist URL with its tracking paramete
 | `Core.Validation` | unit | Candidate with only a YouTube URL is valid; playlist-form YouTube candidate rejected |
 | `Core.Reconcile` | unit | Case 3 clears the YouTube field and its list id; case 6 compares both; case 7 keeps them |
 | `Core.Resolution` | unit | `applyResolved` keeps YouTube and its list id on `None` and reports `Retained ["youtube_music_url"]` |
-| `Pipelines.Resolve` | fake ports | Same list id: lookup never called, pair written unchanged. Changed list id: re-derived. 404 for a changed list id: stored pair cleared. Stored URL without list id: looked up. Lookup `Ok None`: record resolved, warning path. Lookup `Blocked 403` on record 1: `StoppedFirst`, no write. Lookup timeout on record 2 of 2: `StoppedPushed` with one record |
-| `Pipelines.Discover` | fake ports | Same list id: no lookup, no write. Changed playlist link in the catalogue: re-derived. Blocked lookup: nothing written. Watch link: `discover.youtube_skip`, no lookup |
-| `Adapters.YouTubeMusicHttp` | fake `HttpMessageHandler` | 200 with fixture body gives `Some`; 404 gives `Ok None`; 403 gives `Blocked 403`; 500 gives `ServerError`; exception gives `Timeout` with type name; request has no cookies and a single GET; body over 5 MB gives `YouTubeUnresolved`; a body of exactly 5 MB is parsed; the pacer runs before the request (fake pacer) |
+| `Pipelines.Resolve` | fake ports | Same list id: lookup never called, pair written unchanged. Changed list id: re-derived. 404 for a changed list id: stored pair cleared. Stored URL without list id: looked up. Lookup `PlaylistNotFound`: record resolved, warning path; any number in a row continue. Lookup `UnreadablePage` on record 2 of 3: all three resolved, the second without YouTube, `reason = unreadable_page` (ADR-73). Lookup `Blocked 403` on record 1: `StoppedFirst`, no write. Lookup timeout on record 2 of 2: `StoppedPushed` with one record |
+| `Pipelines.Discover` | fake ports | Same list id: no lookup, no write. Changed playlist link in the catalogue: re-derived. Blocked lookup: nothing written. Unreadable page or 404s: written, field null, warning (ADR-73). Watch link: `discover.youtube_skip`, no lookup |
+| `Adapters.YouTubeMusicHttp` | fake `HttpMessageHandler` | 200 with fixture body gives `BrowseId`; 404 gives `PlaylistNotFound`; a page without a usable canonical or browse ID gives `UnreadablePage`; an unexpected status gives `YouTubeUnresolved`; 403 gives `Blocked 403`; 500 gives `ServerError`; exception gives `Timeout` with type name; request has no cookies and a single GET; body over 5 MB gives `UnreadablePage`; a body of exactly 5 MB is parsed; the pacer runs before the request (fake pacer) |
 | `Adapters.Pacer` | fake delay | the first `Pace` is unpaced, later ones delay by the configured pause |
 
 Out of scope: live `music.youtube.com`, real Playwright, wall-clock pacing.
@@ -243,7 +248,7 @@ Out of scope: live `music.youtube.com`, real Playwright, wall-clock pacing.
 | ADR-44 | YouTube host is `music.youtube.com` only, exact https; `youtube.com` and `www.youtube.com` are not providers | Proposed | §2.1 |
 | ADR-45 | Playlist conversion: `/playlist` path, single `list` value with `OLAK5uy_` shape; any other form dropped, never stored | Proposed | §2.2 |
 | ADR-46 | Browse ID: pure parser `browseIdOf` returning `Result`; canonical link must name the album; exactly one distinct `MPREb_` token; `Error` otherwise | Proposed | §2.3; guarantee limited: a single foreign token on a matching page is not detectable |
-| ADR-47 | YouTube failures: 401/403/429, 5xx, other 4xx, timeouts and changed pages (no browse ID, several, canonical missing or for another album, body over 5 MB) stop the run; a 404 leaves the field null with a warning, and three consecutive 404s in one run stop the run (threshold amended) | Accepted | §6.2; OQ-Y2 answered (stop) |
+| ADR-47 | YouTube failures: 401/403/429, 5xx, other 4xx, timeouts and changed pages (no browse ID, several, canonical missing or for another album, body over 5 MB) stop the run; a 404 leaves the field null with a warning, and three consecutive 404s in one run stop the run (threshold amended) | Amended by ADR-73 | §6.2; OQ-Y2 answered (stop), reversed by ADR-73: unreadable pages and 404s are per-album warnings, no threshold |
 | ADR-48 | A stored browse URL is reused without a request only while its `youtube_list_id` equals the current list id (ADR-55) | Proposed | §6.1 |
 | ADR-49 | One shared pacer for Linkfire and YouTube requests; first request of the run unpaced | Accepted | §6.3; OQ-Y3 answered |
 | ADR-50 | Discover derives YouTube links like Resolve (one function `derive`); an entry left without a provider fails validation (ADR-34) | Accepted | §5; OQ-Y4 answered (playlist links do occur in the catalogue) |
@@ -259,7 +264,7 @@ Out of scope: live `music.youtube.com`, real Playwright, wall-clock pacing.
 | ID | Question | Blocks | Recommendation |
 |----|----------|--------|----------------|
 | OQ-Y1 | D2 says catalogue browse links are stored "as given". Is dropping the query (ADR-52) acceptable? | Codec and Discover canonicalisation | Answered: Yes, drop the query. The album is the same, and the stored value stays clean |
-| OQ-Y2 | Accept that a changed YouTube page (no browse ID on any album) gives warnings, not a stop, so the run continues and Linkfire data is still written? | ADR-47 | Answered: no. A changed page stops the run (ADR-47 as amended). The 404 stays a warning |
+| OQ-Y2 | Accept that a changed YouTube page (no browse ID on any album) gives warnings, not a stop, so the run continues and Linkfire data is still written? | ADR-47 | Answered: no. A changed page stops the run (ADR-47 as amended). The 404 stays a warning. Reversed on 2026-12-12 by ADR-73: an unreadable page is a per-album warning, and no number of 404s stops the run |
 | OQ-Y3 | Accept one extra pause per fetched YouTube link (60 s at the default)? Or a separate `LINKFIRE_YOUTUBE_PAUSE_MS`? | ADR-49 | Answered: Accept the shared pacer. Revisit only if the run time becomes a problem |
 | OQ-Y4 | Does the TKKG catalogue ever give playlist-form YouTube links directly? | ADR-50 | Answered: yes. Discover derives them like Resolve (ADR-50 as amended) |
 | OQ-Y5 | Is the browse-form check in the codec (ADR-51) allowed beyond "same strictness"? | §3.3 | Answered: Yes. The consumer depends on the browse form, and a playlist value must not reach the store |

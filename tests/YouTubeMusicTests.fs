@@ -48,32 +48,3 @@ let ``only the canonical browse form is accepted by isBrowseUrl`` () =
     isBrowseUrl "http://music.youtube.com/browse/MPREb_abc" |> should equal false
     isBrowseUrl "https://music.youtube.com/browse/PLabc" |> should equal false
     isBrowseUrl "https://music.youtube.com/browse/MPREb_abc\n" |> should equal false
-
-// Consecutive-404 counter (Pipelines.YouTubeStep.advanceNotFound). Each result gives (count, stop) after that lookup.
-
-let private notFound : Result<string option, ResolveError> = Ok None
-let private found : Result<string option, ResolveError> = Ok (Some "MPREb_abc")
-let private blocked : Result<string option, ResolveError> = Error (Blocked 403)
-let private timeout : Result<string option, ResolveError> = Error (Timeout "youtube fetch failed (System.Net.Http.HttpRequestException)")
-
-let private countsAfter (lookups: Result<string option, ResolveError> list) : (int * bool) list =
-    lookups |> List.scan (fun (count, _) lookup -> Pipelines.YouTubeStep.advanceNotFound count lookup) (0, false) |> List.tail
-
-[<Fact>]
-let ``one or two consecutive 404s continue`` () =
-    countsAfter [ notFound ] |> should equal [ 1, false ]
-    countsAfter [ notFound; notFound ] |> should equal [ 1, false; 2, false ]
-
-[<Fact>]
-let ``the third consecutive 404 stops the run`` () =
-    countsAfter [ notFound; notFound; notFound ] |> List.last |> should equal (3, true)
-
-[<Fact>]
-let ``a page found between 404s resets the count so two more 404s do not stop`` () =
-    countsAfter [ notFound; notFound; found; notFound; notFound ]
-    |> should equal [ 1, false; 2, false; 0, false; 1, false; 2, false ]
-
-[<Fact>]
-let ``a non-404 error is not counted and does not reset the count`` () =
-    countsAfter [ notFound; notFound; blocked; timeout ] |> should equal [ 1, false; 2, false; 2, false; 2, false ]
-    countsAfter [ notFound; notFound; blocked; notFound ] |> List.last |> should equal (3, true)

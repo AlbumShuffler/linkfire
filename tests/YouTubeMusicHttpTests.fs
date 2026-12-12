@@ -77,7 +77,7 @@ let private browse (respond: HttpRequestMessage -> Task<HttpResponseMessage>) =
 [<Fact>]
 let ``a 200 page with the album browse id gives that id, one GET with a browser user agent`` () =
     let result, handler = browse (reply HttpStatusCode.OK (fixture ()))
-    Expect.equal (Ok (Some "MPREb_la82gzBUhXv")) (result)
+    Expect.equal (Ok (BrowseId "MPREb_la82gzBUhXv")) (result)
     handler.Requests.Count |> should equal 1
     let request = handler.Requests.[0]
     request.Method |> should equal HttpMethod.Get
@@ -86,15 +86,51 @@ let ``a 200 page with the album browse id gives that id, one GET with a browser 
     request.Headers.Contains "Cookie" |> should equal false
 
 [<Fact>]
-let ``a 200 page without a browse id is a changed page and stops the run as YouTubeUnresolved`` () =
+let ``a 200 page without a browse id is an unreadable page with the parser's message, not an error`` () =
     let result, _ = browse (reply HttpStatusCode.OK "<html><body>changed</body></html>")
     match result with
-    | Error (YouTubeUnresolved _) -> ()
+    | Ok (UnreadablePage detail) -> String.IsNullOrWhiteSpace detail |> should equal false
+    | other -> failwith $"expected UnreadablePage, got %A{other}"
+
+[<Fact>]
+let ``a 200 page whose canonical link is undefined is an unreadable page`` () =
+    let page = "<html><head><link rel=\"canonical\" href=\"undefined\"><title>undefined</title></head><body>MPREb_abc123</body></html>"
+    match browse (reply HttpStatusCode.OK page) |> fst with
+    | Ok (UnreadablePage _) -> ()
+    | other -> failwith $"expected UnreadablePage, got %A{other}"
+
+/// Answers as the handler would after following a redirect: the response names the request that was finally sent.
+let private replyFrom (finalUrl: string) (status: HttpStatusCode) (body: string) : HttpRequestMessage -> Task<HttpResponseMessage> =
+    fun _ ->
+        Task.FromResult(
+            new HttpResponseMessage(status, Content = new StringContent(body), RequestMessage = new HttpRequestMessage(HttpMethod.Get, finalUrl)))
+
+[<Fact>]
+let ``a 200 or 404 from another host after a redirect is a soft block that stops the run, not an unreadable page`` () =
+    for status in [ HttpStatusCode.OK; HttpStatusCode.NotFound ] do
+        match browse (replyFrom "https://consent.youtube.com/m?continue=x" status (fixture ())) |> fst with
+        | Error (YouTubeUnresolved detail) -> detail |> should equal "redirected to consent.youtube.com"
+        | other -> failwith $"expected YouTubeUnresolved, got %A{other}"
+
+[<Fact>]
+let ``a block status from another host stays a block`` () =
+    Expect.equal (Error (Blocked 429)) (browse (replyFrom "https://www.google.com/sorry/index" HttpStatusCode.TooManyRequests "") |> fst)
+
+[<Fact>]
+let ``a page answered by music.youtube.com itself is parsed`` () =
+    Expect.equal
+        (Ok (BrowseId "MPREb_la82gzBUhXv"))
+        (browse (replyFrom $"https://music.youtube.com/playlist?list={albumListId}" HttpStatusCode.OK (fixture ())) |> fst)
+
+[<Fact>]
+let ``an unexpected status is still an error that stops the run`` () =
+    match browse (reply HttpStatusCode.Found "") |> fst with
+    | Error (YouTubeUnresolved detail) -> detail |> should haveSubstring "302"
     | other -> failwith $"expected YouTubeUnresolved, got %A{other}"
 
 [<Fact>]
 let ``404 is not found and leaves the field null without stopping`` () =
-    Expect.equal (Ok None) (browse (reply HttpStatusCode.NotFound "") |> fst)
+    Expect.equal (Ok PlaylistNotFound) (browse (reply HttpStatusCode.NotFound "") |> fst)
 
 [<Fact>]
 let ``401, 403 and 429 are blocked`` () =
@@ -142,19 +178,19 @@ let ``the pacer delays every request but the first of the run`` () =
     List.ofSeq delays |> should equal [ 60; 60 ]
 
 [<Fact>]
-let ``a body larger than the cap is a changed page and is not parsed`` () =
+let ``a body larger than the cap is an unreadable page and is not parsed`` () =
     let oversized = new ByteArrayContent(Array.zeroCreate (Adapters.YouTubeMusicHttp.maxBodyBytes + 1))
     let respond : HttpRequestMessage -> Task<HttpResponseMessage> =
         fun _ -> Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = oversized))
     match fst (browse respond) with
-    | Error (YouTubeUnresolved _) -> ()
-    | other -> failwith $"expected YouTubeUnresolved, got %A{other}"
+    | Ok (UnreadablePage _) -> ()
+    | other -> failwith $"expected UnreadablePage, got %A{other}"
 
 [<Fact>]
 let ``a body exactly at the cap is read and parsed`` () =
     let padding = String(' ', Adapters.YouTubeMusicHttp.maxBodyBytes - Text.Encoding.UTF8.GetByteCount(fixture ()))
     let body = padding + fixture ()
-    Expect.equal (Ok (Some "MPREb_la82gzBUhXv")) (fst (browse (reply HttpStatusCode.OK body)))
+    Expect.equal (Ok (BrowseId "MPREb_la82gzBUhXv")) (fst (browse (reply HttpStatusCode.OK body)))
 
 [<Fact>]
 let ``a body over the cap is abandoned near the cap instead of being read in full`` () =
@@ -163,8 +199,8 @@ let ``a body over the cap is abandoned near the cap instead of being read in ful
     let respond : HttpRequestMessage -> Task<HttpResponseMessage> =
         fun _ -> Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new StreamingContent(length, counter)))
     match fst (browse respond) with
-    | Error (YouTubeUnresolved _) -> ()
-    | other -> failwith $"expected YouTubeUnresolved, got %A{other}"
+    | Ok (UnreadablePage _) -> ()
+    | other -> failwith $"expected UnreadablePage, got %A{other}"
     let limit = int64 Adapters.YouTubeMusicHttp.maxBodyBytes + 1024L * 1024L
     (counter.Value > int64 Adapters.YouTubeMusicHttp.maxBodyBytes && counter.Value <= limit) |> should equal true
 

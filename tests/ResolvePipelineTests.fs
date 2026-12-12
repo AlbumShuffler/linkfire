@@ -362,7 +362,7 @@ let private hasEvent (name: string) (lvl: Level) (events: LogEntry list) : bool 
 let ``a playlist link is converted to the browse url by one lookup and written`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "commit-y1")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_abc123"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_abc123"))
 
     let outcome, events = runWithYouTube 0 store resolver lookup
 
@@ -376,7 +376,7 @@ let ``a stored browse url with the same list id is reused without any lookup`` (
     let stored = { linkRecord 241 None None with Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_abc" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (okWrite "commit-y2")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_new"))
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -391,7 +391,7 @@ let ``a changed list id re-derives and replaces the stored browse url`` () =
     let stored = { linkRecord 241 None None with Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_old" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (okWrite "commit-y2b")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_new"))
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -406,7 +406,7 @@ let ``a 404 for a changed list id clears the stored browse url instead of keepin
     let stored = { linkRecord 241 None None with Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_old" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (okWrite "commit-y2c")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, _ = youtubeFake (fun _ _ -> Ok None)
+    let lookup, _ = youtubeFake (fun _ _ -> Ok PlaylistNotFound)
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -420,7 +420,7 @@ let ``a stored browse url without a list id is never reused`` () =
     let stored = { linkRecord 241 None None with Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = None } }
     let store = fakeStore (Ok (snapshot [ stored ])) (okWrite "commit-y2d")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_new"))
 
     runWithYouTube 0 store resolver lookup |> ignore
 
@@ -431,7 +431,7 @@ let ``a stored browse url without a list id is never reused`` () =
 let ``a youtube page without an album (404) resolves the record with the field null and a warning`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "commit-y3")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)) ])
-    let lookup, _ = youtubeFake (fun _ _ -> Ok None)
+    let lookup, _ = youtubeFake (fun _ _ -> Ok PlaylistNotFound)
 
     let outcome, events = runWithYouTube 0 store resolver lookup
 
@@ -452,25 +452,40 @@ let ``a blocked youtube lookup on the first record stops with nothing written`` 
     events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail && List.contains (Log.Field.Stage, S "youtube") e.Fields) |> should equal true
 
 [<Fact>]
-let ``a changed youtube page stops the run as youtube_unresolved and keeps the Linkfire data out of the write`` () =
-    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "commit-y4")
-    let resolver, _ =
-        resolverOf (dict [ urlOf 241, Ok (spotifyLinks 241); urlOf 242, Ok (withYouTube (playlistOf "OLAK5uy_def") (spotifyLinks 242)) ])
-    let lookup, _ = youtubeFake (fun number _ -> if number = 242 then Error (YouTubeUnresolved "no browse ID on the page") else Ok (Some "MPREb_x"))
+let ``an unreadable youtube page on the second of three records resolves all three, the second without youtube`` () =
+    let stored = { linkRecord 242 None None with Links.YouTube = Some { Url = browseOf "MPREb_other"; ListId = Some "OLAK5uy_old" } }
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; stored; linkRecord 243 None None ])) (okWrite "commit-y4")
+    let resolver, calls =
+        resolverOf (dict [ for n in [ 241; 242; 243 ] -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ])
+    let detail = "canonical link is not an album playlist"
+    let lookup, _ = youtubeFake (fun number _ -> if number = 242 then Ok (UnreadablePage detail) else Ok (BrowseId $"MPREb_{number}"))
 
     let outcome, events = runWithYouTube 0 store resolver lookup
 
-    outcome |> should equal (StoppedPushed ("commit-y4", YouTubeUnresolved "no browse ID on the page"))
+    outcome |> should equal (Pushed "commit-y4")
+    exitCode outcome |> should equal 0
+    calls |> List.ofSeq |> should equal [ urlOf 241; urlOf 242; urlOf 243 ]
     let write = store.Writes () |> List.exactlyOne
-    write.Records.[1] |> should equal (linkRecord 242 None None)
-    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail && List.contains (Log.Field.Kind, S "youtube_unresolved") e.Fields) |> should equal true
+    write.Message |> should equal "resolution: 3 resolved, 0 retained"
+    write.Records.[0].Links.YouTube |> Option.map _.Url |> should equal (Some (browseOf "MPREb_241"))
+    write.Records.[1].Links.YouTube |> should equal None
+    write.Records.[1].Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/242")
+    write.Records.[1].LastChecked |> should equal (Some now)
+    write.Records.[2].Links.YouTube |> Option.map _.Url |> should equal (Some (browseOf "MPREb_243"))
+    events ()
+    |> List.filter (fun e -> e.Event = Log.Event.RecordYouTubeUnresolved)
+    |> should equal
+        [ { Lvl = Warning
+            Event = Log.Event.RecordYouTubeUnresolved
+            Fields = [ Log.Field.Number, I 242; Log.Field.Reason, S "unreadable_page"; Log.Field.Detail, S detail ] } ]
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail || e.Event = Log.Event.RunStop) |> should equal false
 
 [<Fact>]
 let ``a timeout on the second of two records pushes the first and stops`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "commit-y5")
     let resolver, _ =
         resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_abc") (spotifyLinks 241)); urlOf 242, Ok (withYouTube (playlistOf "OLAK5uy_def") (spotifyLinks 242)) ])
-    let lookup, _ = youtubeFake (fun number _ -> if number = 241 then Ok (Some "MPREb_a") else Error (Timeout "youtube fetch failed (System.Net.Http.HttpRequestException)"))
+    let lookup, _ = youtubeFake (fun number _ -> if number = 241 then Ok (BrowseId "MPREb_a") else Error (Timeout "youtube fetch failed (System.Net.Http.HttpRequestException)"))
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -484,7 +499,7 @@ let ``a timeout on the second of two records pushes the first and stops`` () =
 let ``a watch link is skipped with an info event and the lookup is never called`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "commit-y6")
     let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube "https://music.youtube.com/watch?v=abc" (spotifyLinks 241)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_x"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_x"))
 
     let outcome, events = runWithYouTube 0 store resolver lookup
 
@@ -497,7 +512,7 @@ let ``a watch link is skipped with an info event and the lookup is never called`
 let ``a blocked linkfire page never reaches youtube`` () =
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None ])) (okWrite "unused")
     let resolver, _ = resolverOf (dict [ urlOf 241, Error (Blocked 429) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_x"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_x"))
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -509,7 +524,7 @@ let ``two consecutive youtube 404s then a found page continue the run and write 
     let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None; linkRecord 243 None None ])) (okWrite "commit-n1")
     let resolver, _ =
         resolverOf (dict [ for n in [ 241; 242; 243 ] -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ])
-    let lookup, calls = youtubeFake (fun number _ -> if number = 243 then Ok (Some "MPREb_ok") else Ok None)
+    let lookup, calls = youtubeFake (fun number _ -> if number = 243 then Ok (BrowseId "MPREb_ok") else Ok PlaylistNotFound)
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 
@@ -521,30 +536,87 @@ let ``two consecutive youtube 404s then a found page continue the run and write 
     written.Records.[2].Links.YouTube |> Option.map _.Url |> should equal (Some (browseOf "MPREb_ok"))
 
 [<Fact>]
-let ``three consecutive youtube 404s stop the run as youtube_unresolved and push the records before the stop`` () =
-    let store = fakeStore (Ok (snapshot [ for n in [ 241; 242; 243; 244 ] -> linkRecord n None None ])) (okWrite "commit-n2")
+let ``a youtube redirect to another host stops the run under the usual exit rules`` () =
+    let redirected = YouTubeUnresolved "redirected to consent.youtube.com"
+    let resolver () =
+        resolverOf (dict [ for n in [ 241; 242 ] -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ]) |> fst
+
+    let secondStore = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "commit-r1")
+    let second, _ = youtubeFake (fun number _ -> if number = 242 then Error redirected else Ok (BrowseId "MPREb_a"))
+    let outcome, events = runWithYouTube 0 secondStore (resolver ()) second
+    outcome |> should equal (StoppedPushed ("commit-r1", redirected))
+    exitCode outcome |> should equal 2
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail && List.contains (Log.Field.Stage, S "youtube") e.Fields) |> should equal true
+
+    let firstStore = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "unused")
+    let first, _ = youtubeFake (fun _ _ -> Error redirected)
+    let outcome, _ = runWithYouTube 0 firstStore (resolver ()) first
+    outcome |> should equal (StoppedFirst redirected)
+    exitCode outcome |> should equal 3
+    firstStore.Writes () |> should be Empty
+
+/// A stored pair and a Linkfire page whose album playlist (OLAK5uy_new) must be looked up.
+let private storedAndLookedUp (storedListId: string option) (answer: BrowseLookup) =
+    let stored = { linkRecord 241 None None with Links.YouTube = Some { Url = browseOf "MPREb_stored"; ListId = storedListId } }
+    let store = fakeStore (Ok (snapshot [ stored ])) (okWrite "commit-k")
+    let resolver, _ = resolverOf (dict [ urlOf 241, Ok (withYouTube (playlistOf "OLAK5uy_new") (spotifyLinks 241)) ])
+    let lookup, calls = youtubeFake (fun _ _ -> Ok answer)
+    let outcome, events = runWithYouTube 0 store resolver lookup
+    outcome, events, calls, store
+
+[<Fact>]
+let ``an unreadable page keeps a stored link that has no list id and reports it as retained`` () =
+    let outcome, events, calls, store = storedAndLookedUp None (UnreadablePage "no browse ID")
+
+    outcome |> should equal (Pushed "commit-k")
+    calls |> List.ofSeq |> should equal [ 241, "OLAK5uy_new" ]
+    let write = store.Writes () |> List.exactlyOne
+    write.Message |> should equal "resolution: 1 resolved, 1 retained"
+    write.Records.Head.Links.YouTube |> should equal (Some { Url = browseOf "MPREb_stored"; ListId = None })
+    write.Records.Head.LastChecked |> should equal (Some now)
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordYouTubeUnresolved && List.contains (Log.Field.Reason, S "unreadable_page") e.Fields) |> should equal true
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordRetain && List.contains (Log.Field.Kept, S "youtube_music_url") e.Fields) |> should equal true
+
+[<Fact>]
+let ``an unreadable page clears a stored link for another list id`` () =
+    let outcome, _, _, store = storedAndLookedUp (Some "OLAK5uy_old") (UnreadablePage "no browse ID")
+
+    outcome |> should equal (Pushed "commit-k")
+    let write = store.Writes () |> List.exactlyOne
+    write.Message |> should equal "resolution: 1 resolved, 0 retained"
+    write.Records.Head.Links.YouTube |> should equal None
+
+[<Fact>]
+let ``a 404 clears a stored link with or without a list id`` () =
+    for storedListId in [ None; Some "OLAK5uy_old" ] do
+        let outcome, _, _, store = storedAndLookedUp storedListId PlaylistNotFound
+
+        outcome |> should equal (Pushed "commit-k")
+        (store.Writes () |> List.exactlyOne).Records.Head.Links.YouTube |> should equal None
+
+[<Fact>]
+let ``any number of youtube 404s in a row never stops the run`` () =
+    let numbers = [ 241 .. 246 ]
+    let store = fakeStore (Ok (snapshot [ for n in numbers -> linkRecord n None None ])) (okWrite "commit-n2")
     let resolver, _ =
-        resolverOf (dict [ for n in [ 241; 242; 243; 244 ] -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ])
-    let lookup, calls = youtubeFake (fun _ _ -> Ok None)
+        resolverOf (dict [ for n in numbers -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ])
+    let lookup, calls = youtubeFake (fun _ _ -> Ok PlaylistNotFound)
 
     let outcome, events = runWithYouTube 0 store resolver lookup
 
-    outcome |> should equal (StoppedPushed ("commit-n2", YouTubeUnresolved "playlist not found (HTTP 404) 3 times in a row"))
-    calls.Count |> should equal 3
+    outcome |> should equal (Pushed "commit-n2")
+    calls.Count |> should equal numbers.Length
     let written = store.Writes () |> List.exactlyOne
-    written.Records |> List.map _.Number |> should equal [ 241; 242; 243; 244 ]
-    written.Records.[0].Links.YouTube |> Option.map _.Url |> should equal None
-    written.Records.[1].Links.YouTube |> Option.map _.Url |> should equal None
-    written.Records.[2] |> should equal (linkRecord 243 None None)
-    written.Records.[3] |> should equal (linkRecord 244 None None)
-    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail && List.contains (Log.Field.Kind, S "youtube_unresolved") e.Fields && List.contains (Log.Field.Stage, S "youtube") e.Fields) |> should equal true
+    written.Records |> List.forall (fun r -> r.Links.YouTube.IsNone && r.LastChecked = Some now) |> should equal true
+    events () |> List.filter (fun e -> e.Event = Log.Event.RecordYouTubeUnresolved) |> should haveLength numbers.Length
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail) |> should equal false
 
 [<Fact>]
-let ``a blocked youtube lookup after two 404s stops at once as blocked, not as the 404 threshold`` () =
+let ``a blocked youtube lookup after 404s still stops the run`` () =
     let store = fakeStore (Ok (snapshot [ for n in [ 241; 242; 243 ] -> linkRecord n None None ])) (okWrite "commit-n3")
     let resolver, _ =
         resolverOf (dict [ for n in [ 241; 242; 243 ] -> urlOf n, Ok (withYouTube (playlistOf $"OLAK5uy_{n}") (spotifyLinks n)) ])
-    let lookup, calls = youtubeFake (fun number _ -> if number = 243 then Error (Blocked 403) else Ok None)
+    let lookup, calls = youtubeFake (fun number _ -> if number = 243 then Error (Blocked 403) else Ok PlaylistNotFound)
 
     let outcome, _ = runWithYouTube 0 store resolver lookup
 

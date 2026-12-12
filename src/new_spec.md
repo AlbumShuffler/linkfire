@@ -208,6 +208,10 @@ Resolution failures are classified as follows. Each failure stops the run.
 | **Client error** | Other 4xx, such as 404 | Stop the entire run; log the record and URL. |
 | **Extraction error** | A Linkfire page yields no provider links | Stop the entire run. |
 
+The same categories apply to a YouTube Music request (block, timeout, server error, client error, and any other unexpected HTTP status): they stop the run too.
+
+A problem with one album's YouTube Music page is not a failure and never stops a run (in `resolve` or `discover`): the playlist page does not exist (404), or it does not name a single browse ID for an album playlist (for example a canonical link `undefined`), or it is too large. The record is kept or resolved without a new YouTube Music link, a warning is logged, and the run continues. A stored `youtube_music_url` and `youtube_list_id` for an older list id are cleared; on a 404 any stored link is cleared; on an unreadable page a stored link without a list id is kept. A redirect to a page outside YouTube Music (for example a consent page) is a block and stops the run. This holds however many albums are affected in one run.
+
 Infrastructure failures stop the process with exit code 1 and no repository change: invalid configuration, invalid stored file (§2.2), a missing repository file, authentication or network errors against GitHub, a base-SHA conflict on write, and a browser that cannot be started.
 
 Exit codes:

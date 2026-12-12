@@ -247,7 +247,7 @@ let private directSpotify = "https://open.spotify.com/album/s241"
 let ``a playlist link in the catalogue is converted and stored as the browse url`` () =
     let store = fakeStore (Ok (snapshot [])) (ok "commit-d1")
     let page = pageHtml [ directEntryWith 241 [ directSpotify; playlistOf "OLAK5uy_abc" ] ]
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_abc"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_abc"))
 
     let outcome, _ = runWithYouTube page store lookup
 
@@ -260,7 +260,7 @@ let ``a stored browse url with the same list id is reused and an unchanged recor
     let stored = { existing241 with LinkfireUrl = None; Links.SpotifyUrl = None; Links.DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_abc" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (ok "unused")
     let page = pageHtml [ directEntryWith 241 [ playlistOf "OLAK5uy_abc"; "https://www.deezer.com/album/241" ] ]
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_new"))
 
     let outcome, _ = runWithYouTube page store lookup
 
@@ -273,7 +273,7 @@ let ``a changed playlist link in the catalogue re-derives and replaces the store
     let stored = { existing241 with LinkfireUrl = None; Links.SpotifyUrl = None; Links.DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None; Links.YouTube = Some { Url = browseOf "MPREb_old"; ListId = Some "OLAK5uy_old" } }
     let store = fakeStore (Ok (snapshot [ stored ])) (ok "commit-d2")
     let page = pageHtml [ directEntryWith 241 [ playlistOf "OLAK5uy_abc"; "https://www.deezer.com/album/241" ] ]
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_new"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_new"))
 
     let outcome, _ = runWithYouTube page store lookup
 
@@ -299,7 +299,7 @@ let ``a blocked youtube lookup in discover fails the run with nothing written`` 
 let ``a 404 for a catalogue playlist keeps the entry with its other provider and the field null`` () =
     let store = fakeStore (Ok (snapshot [])) (ok "commit-d4")
     let page = pageHtml [ directEntryWith 241 [ directSpotify; playlistOf "OLAK5uy_abc" ] ]
-    let lookup, _ = youtubeFake (fun _ _ -> Ok None)
+    let lookup, _ = youtubeFake (fun _ _ -> Ok PlaylistNotFound)
 
     let outcome, events = runWithYouTube page store lookup
 
@@ -307,24 +307,78 @@ let ``a 404 for a catalogue playlist keeps the entry with its other provider and
     (store.Writes () |> List.exactlyOne).Records.Head.Links.YouTube |> Option.map _.Url |> should equal None
     events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeUnresolved && e.Lvl = Warning) |> should equal true
 
+/// A direct record with a stored pair, and a catalogue entry whose playlist (OLAK5uy_new) must be looked up.
+let private storedDirect (storedListId: string option) (answer: BrowseLookup) =
+    let stored =
+        { existing241 with
+            LinkfireUrl = None; Links.SpotifyUrl = None; Links.DeezerUrl = Some "https://www.deezer.com/album/241"; LastChecked = None
+            Links.YouTube = Some { Url = browseOf "MPREb_stored"; ListId = storedListId } }
+    let store = fakeStore (Ok (snapshot [ stored ])) (ok "commit-k")
+    let page = pageHtml [ directEntryWith 241 [ playlistOf "OLAK5uy_new"; "https://www.deezer.com/album/241" ] ]
+    let lookup, calls = youtubeFake (fun _ _ -> Ok answer)
+    let outcome, events = runWithYouTube page store lookup
+    outcome, events, calls, store
+
 [<Fact>]
-let ``three consecutive 404s in discover stop the run with youtube_fail and nothing written`` () =
-    let store = fakeStore (Ok (snapshot [])) (ok "unused")
-    let page = pageHtml [ for n in [ 241; 242; 243 ] -> directEntryWith n [ directSpotify; playlistOf $"OLAK5uy_{n}" ] ]
-    let lookup, calls = youtubeFake (fun _ _ -> Ok None)
+let ``discover clears a stored link for another list id on an unreadable page or a 404`` () =
+    for answer in [ UnreadablePage "no browse ID"; PlaylistNotFound ] do
+        let outcome, events, calls, store = storedDirect (Some "OLAK5uy_old") answer
+
+        outcome |> should equal (Pushed "commit-k")
+        calls |> List.ofSeq |> should equal [ 241, "OLAK5uy_new" ]
+        (store.Writes () |> List.exactlyOne).Records.Head.Links.YouTube |> should equal None
+        events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeUnresolved && e.Lvl = Warning) |> should equal true
+
+[<Fact>]
+let ``discover keeps a stored link without a list id on an unreadable page`` () =
+    let outcome, events, calls, store = storedDirect None (UnreadablePage "no browse ID")
+
+    outcome |> should equal CleanNoOp
+    calls.Count |> should equal 1
+    store.Writes () |> should be Empty
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeUnresolved && List.contains (Log.Field.Reason, S "unreadable_page") e.Fields) |> should equal true
+
+[<Fact>]
+let ``any number of 404s in a row in discover never stops the run`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-d6")
+    let numbers = [ 241 .. 245 ]
+    let page = pageHtml [ for n in numbers -> directEntryWith n [ directSpotify; playlistOf $"OLAK5uy_{n}" ] ]
+    let lookup, calls = youtubeFake (fun _ _ -> Ok PlaylistNotFound)
 
     let outcome, events = runWithYouTube page store lookup
 
-    isInfra outcome |> should equal true
-    calls.Count |> should equal 3
-    store.Writes () |> should be Empty
-    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeFail && e.Lvl = Warning && List.contains (Log.Field.Kind, S "youtube_unresolved") e.Fields) |> should equal true
+    outcome |> should equal (Pushed "commit-d6")
+    calls.Count |> should equal numbers.Length
+    (store.Writes () |> List.exactlyOne).Records |> List.map _.Number |> should equal numbers
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeFail) |> should equal false
+
+[<Fact>]
+let ``an unreadable youtube page in discover keeps the entry without youtube, warns and writes`` () =
+    let store = fakeStore (Ok (snapshot [])) (ok "commit-d7")
+    let page = pageHtml [ for n in [ 241; 242; 243 ] -> directEntryWith n [ directSpotify; playlistOf $"OLAK5uy_{n}" ] ]
+    let detail = "canonical link is not an album playlist"
+    let lookup, _ = youtubeFake (fun number _ -> if number = 242 then Ok (UnreadablePage detail) else Ok (BrowseId $"MPREb_{number}"))
+
+    let outcome, events = runWithYouTube page store lookup
+
+    outcome |> should equal (Pushed "commit-d7")
+    let written = (store.Writes () |> List.exactlyOne).Records
+    written |> List.map _.Number |> should equal [ 241; 242; 243 ]
+    written |> List.map (fun r -> r.Links.YouTube |> Option.map _.Url)
+    |> should equal [ Some (browseOf "MPREb_241"); None; Some (browseOf "MPREb_243") ]
+    events ()
+    |> List.filter (fun e -> e.Event = Log.Event.DiscoverYouTubeUnresolved)
+    |> should equal
+        [ { Lvl = Warning
+            Event = Log.Event.DiscoverYouTubeUnresolved
+            Fields = [ Log.Field.Number, I 242; Log.Field.Reason, S "unreadable_page"; Log.Field.Detail, S detail ] } ]
+    events () |> List.exists (fun e -> e.Event = Log.Event.DiscoverYouTubeFail) |> should equal false
 
 [<Fact>]
 let ``a catalogue watch link is skipped with an info event`` () =
     let store = fakeStore (Ok (snapshot [])) (ok "commit-d5")
     let page = pageHtml [ directEntryWith 241 [ directSpotify; "https://music.youtube.com/watch?v=abc" ] ]
-    let lookup, calls = youtubeFake (fun _ _ -> Ok (Some "MPREb_x"))
+    let lookup, calls = youtubeFake (fun _ _ -> Ok (BrowseId "MPREb_x"))
 
     let outcome, events = runWithYouTube page store lookup
 

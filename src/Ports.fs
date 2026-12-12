@@ -43,15 +43,22 @@ type ResolveError =
     | ClientError of status: int
     | Extraction of string
     | BrowserUnavailable of string
-    | YouTubeUnresolved of detail: string   // YouTube page changed: no single browse ID or not the album asked for
+    | YouTubeUnresolved of detail: string   // YouTube Music answered with an unexpected HTTP status
 
 type LinkfireResolver = {
     Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL
 }
 
-/// Episode number, album list ID (OLAK5uy_...) -> browse ID (MPREb_...), or None when YouTube answers 404.
+/// What YouTube Music answered for one album. All three are about that album only and never stop a run (ADR-73).
+type BrowseLookup =
+    | BrowseId of string                  // MPREb_...
+    | PlaylistNotFound                    // HTTP 404
+    | UnreadablePage of detail: string    // 2xx, but no single browse ID for the album, or a body over the size cap
+
+/// Episode number, album list ID (OLAK5uy_...) -> what the playlist page says. An Error is a failed request (blocked,
+/// timeout, 5xx, other unexpected status) and stops the run.
 type YouTubeMusicLookup = {
-    BrowseIdOf : int -> string -> Task<Result<string option, ResolveError>>
+    BrowseIdOf : int -> string -> Task<Result<BrowseLookup, ResolveError>>
 }
 
 type Level = Debug | Info | Warning

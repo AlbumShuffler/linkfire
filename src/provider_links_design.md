@@ -132,7 +132,7 @@ Per-field code still written by hand: `Model.fs`, `Providers.empty`, `Providers.
 | `Provider` union; `Keys` literals for the provider slots; hosts; URL rule per provider; `Url`, `Keep`; `empty`, `isEmpty`, `classify` | ~~Record keys `number`, `title`, `description`, `linkfire_url`, `last_checked` and the timestamp format: `Core.RecordCodec` (owner of the schema)~~ Superseded by ADR-62: record keys are in `RecordKeys` (`Core/RecordKeys.fs`); the storage timestamp format stays `Core.RecordCodec.timestampFormat`, the log `ts` format is `Log.timestampFormat` |
 | | YouTube host, browse and playlist URL forms, id patterns: `Core.YouTubeMusic` (the table references them, §6) |
 | | `isHttpsUrl` and message texts: `Core.Validation` |
-| | TKKG and Linkfire selectors and URLs: `Catalogue.*` (ADR-14). `NotFoundStopThreshold`: `Pipelines.YouTubeStep`. Pause default: `Config`. ~~Log event names: emit sites (§10)~~ Superseded by ADR-62: log event and field names are in `Log.Event` and `Log.Field` |
+| | TKKG and Linkfire selectors and URLs: `Catalogue.*` (ADR-14). `NotFoundStopThreshold`: `Pipelines.YouTubeStep` (removed by ADR-73). Pause default: `Config`. ~~Log event names: emit sites (§10)~~ Superseded by ADR-62: log event and field names are in `Log.Event` and `Log.Field` |
 
 ---
 

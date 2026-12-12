@@ -42,7 +42,7 @@ let noYouTube : YouTubeMusicLookup =
     { BrowseIdOf = fun _ _ -> failwith "YouTube must not be called in this test" }
 
 /// Answers from a function of (episode number, album list id) and records every call.
-let youtubeFake (answer: int -> string -> Result<string option, ResolveError>) : YouTubeMusicLookup * ResizeArray<int * string> =
+let youtubeFake (answer: int -> string -> Result<BrowseLookup, ResolveError>) : YouTubeMusicLookup * ResizeArray<int * string> =
     let calls = ResizeArray<int * string>()
     let lookup : YouTubeMusicLookup =
         { BrowseIdOf = fun number listId ->

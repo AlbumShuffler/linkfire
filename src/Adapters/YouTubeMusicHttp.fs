@@ -12,7 +12,7 @@ open Adapters.Pacer
 
 let private userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
-/// Largest playlist page accepted. A bigger body is a changed page, not a page to parse.
+/// Largest playlist page accepted. A bigger body is an unreadable page, not a page to parse.
 let maxBodyBytes = 5 * 1024 * 1024
 
 /// Reads the body up to maxBodyBytes. None when the body is larger. The caller must have requested headers only
@@ -35,27 +35,40 @@ let private readBounded (content: HttpContent) : Task<string option> =
         return if tooLarge.Value then None else Some (Encoding.UTF8.GetString(buffer.ToArray()))
     }
 
-let private parseBody (listId: string) (html: string) : Result<string option, ResolveError> =
-    Catalogue.YouTubeMusicPage.browseIdOf listId html
-    |> Result.map Some
-    |> Result.mapError YouTubeUnresolved
+/// A page that does not name a single browse ID for the album is that album's problem, not the run's (ADR-73).
+let private parseBody (listId: string) (html: string) : BrowseLookup =
+    match Catalogue.YouTubeMusicPage.browseIdOf listId html with
+    | Ok browseId -> BrowseId browseId
+    | Error message -> UnreadablePage message
+
+/// The host that answered, after any redirects the handler followed.
+let private finalHost (request: HttpRequestMessage) (response: HttpResponseMessage) : string =
+    match response.RequestMessage with
+    | null -> request.RequestUri.Host
+    | answered -> answered.RequestUri.Host
 
 /// One GET, no cookies (the client is built without a cookie container), redirects followed by the handler.
 /// Returns the port result and the HTTP status when a response arrived. The body is parsed here and never logged.
-let private fetch (client: HttpClient) (listId: string) : Task<Result<string option, ResolveError> * int option> =
+/// A 2xx or 404 from another host (a consent or "sorry" page after a redirect) is a soft block and stops the run;
+/// it says nothing about the album.
+let private fetch (client: HttpClient) (listId: string) : Task<Result<BrowseLookup, ResolveError> * int option> =
     task {
         try
             use request = new HttpRequestMessage(HttpMethod.Get, Core.YouTubeMusic.playlistUrl listId)
             request.Headers.UserAgent.ParseAdd userAgent
             use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
             let status = int response.StatusCode
+            let host = finalHost request response
+            let answersForAlbum = response.IsSuccessStatusCode || status = 404
             let! result =
                 task {
-                    if response.IsSuccessStatusCode then
+                    if answersForAlbum && not (String.Equals(host, Core.YouTubeMusic.Host, StringComparison.OrdinalIgnoreCase)) then
+                        return Error (YouTubeUnresolved $"redirected to %s{host}")
+                    elif response.IsSuccessStatusCode then
                         match! readBounded response.Content with
-                        | Some html -> return parseBody listId html
-                        | None -> return Error (YouTubeUnresolved $"response larger than %i{maxBodyBytes} bytes")
-                    elif status = 404 then return Ok None
+                        | Some html -> return Ok (parseBody listId html)
+                        | None -> return Ok (UnreadablePage $"response larger than %i{maxBodyBytes} bytes")
+                    elif status = 404 then return Ok PlaylistNotFound
                     else
                         match Outcome.statusError status with
                         | Some error -> return Error error

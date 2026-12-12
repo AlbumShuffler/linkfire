@@ -152,8 +152,8 @@ Useful events:
 | `discover.skip` | A catalogue entry left out of the crawl, with its `number`, `title` and `reason`: `blacklisted` (the title is in the blacklist file) or `no_episode_number` (an entry without an episode number, such as a seasonal special). |
 | `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
 | `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
-| `record.youtube_skip` / `record.youtube_unresolved` | A YouTube link was not an album link and was ignored (`skip`), or YouTube Music had no page for the album (`unresolved`, `reason = not_found`). |
-| `discover.youtube_skip` / `discover.youtube_unresolved` / `discover.youtube_fail` | The same for catalogue links in `discover`. `discover.youtube_fail` means a YouTube failure stopped the run with nothing written. |
+| `record.youtube_skip` / `record.youtube_unresolved` | A YouTube link was not an album link and was ignored (`skip`), or YouTube Music had no usable page for the album (`unresolved`): `reason = not_found` (HTTP 404) or `reason = unreadable_page` with `detail` (the page names no single album browse ID, for example a canonical link `undefined`). Both are warnings; the run continues. |
+| `discover.youtube_skip` / `discover.youtube_unresolved` / `discover.youtube_fail` | The same for catalogue links in `discover`. `discover.youtube_fail` means a failed YouTube request (blocked, timeout, 5xx, other 4xx or an unexpected status) stopped the run with nothing written. |
 | `resolve.progress` | `done` and `total` after each resolved record. |
 | `run.stop` | `resolve` stopped early, with the reason. |
 | `catalogue.page` (debug) | Each catalogue page fetched: `page`, `url`, `entries`, `errors`, `elapsed_ms`. |
@@ -164,7 +164,7 @@ Useful events:
 | `push.ok` / `push.skip` / `push.conflict` | Commit made, skipped because nothing changed, or rejected because the file changed underneath. |
 | `run.fatal` | Unexpected error; the exception type and message are logged. If closing the browser also failed after that error, `dispose_exception` and `dispose_message` describe the second failure. |
 
-The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links), `browser_unavailable` and `youtube_unresolved` (a YouTube Music playlist page that changed: no single browse ID, or not the album asked for). `record.fail` also has `stage`: `linkfire` or `youtube`. A single 404 from YouTube Music is not a stop: the field stays null and `record.youtube_unresolved` is logged. Three 404s in a row in one run stop it as `youtube_unresolved`.
+The `kind` field of `record.fail` and the `reason` of `run.stop` take these values: `blocked` (HTTP 401, 403 or 429), `timeout`, `server_error` (5xx), `client_error` (other 4xx), `extraction` (a Linkfire page with no provider links), `browser_unavailable` and `youtube_unresolved` (YouTube Music answered with an unexpected HTTP status). `record.fail` also has `stage`: `linkfire` or `youtube`. A 404 or an unreadable playlist page from YouTube Music is not a stop: the field stays null and `record.youtube_unresolved` is logged, however many albums are affected.
 
 ### Log format
 
@@ -207,10 +207,10 @@ Secrets are never logged: not the token, not `Authorization` headers, not GitHub
 - Stored records must contain every key. A hand-edited file with a missing key is rejected.
 - Only Spotify, Apple Music, Amazon Music, Deezer and YouTube Music links are stored. Other hosts are ignored.
 - YouTube Music is stored only as the album browse link `https://music.youtube.com/browse/MPREb_...`, with the album list id it came from (`youtube_list_id`). A playlist link from Linkfire or the catalogue is converted by one fetch of the playlist page. The stored browse link is reused while the list id is unchanged, and fetched again when it changes.
-- A single YouTube 404 for an album is a warning (`youtube_unresolved`, `reason = not_found`). The run continues and that field stays null. Three 404s in a row stop the run as `youtube_unresolved`; any success in between resets the count.
-- A persistent YouTube stop (a changed page, HTTP 401, 403, 429, 5xx, any other 4xx, or a timeout) freezes `resolve` on the same record: it stays the oldest, so every hourly run stops there until YouTube answers again.
+- A problem with one album's YouTube Music page never stops a run. A 404 (`reason = not_found`) or a page that names no single album browse ID or is over 5 MB (`reason = unreadable_page`, with `detail`) is a `youtube_unresolved` warning: the run continues, and that record gets no new YouTube link. A stored YouTube link for an older list id is cleared, and so is any stored link on a 404; on an unreadable page, a stored link without a list id is kept (the record is then reported as retained). This holds however many albums are affected. A YouTube redirect to another host (a consent or "sorry" page) counts as a block and stops the run.
+- A persistent YouTube stop (HTTP 401, 403, 429, 5xx, any other 4xx, another unexpected status, or a timeout) freezes `resolve` on the same record: it stays the oldest, so every hourly run stops there until YouTube answers again.
 - The first `discover` run after this change makes one YouTube fetch per catalogue playlist link, one after another. The first request of a run is not paced; each later one waits `LINKFIRE_PAUSE_MS` first.
-- The YouTube conversion reads the browse ID from the page. If YouTube changes the page, `resolve` and `discover` stop with `youtube_unresolved`. This is deliberate; it is not a warning. `resolve` still writes the records it resolved before the stop; `discover` writes nothing.
+- The YouTube conversion reads the browse ID from the page. If YouTube changes the page for every album, both commands keep running and store the records without YouTube links, with an `unreadable_page` warning for each. Watch for these warnings: after a fix, the next re-check of each record restores its link.
 - Discover has no retries. A transient catalogue error fails that week's run; the next week's run retries.
 - Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest due record.
 - `resolve` resolves at most `LINKFIRE_MAX_RECORDS` records per run. The rest stay due, and the next runs take them, oldest first. A run that reaches the cap pushes what it resolved and exits 0.

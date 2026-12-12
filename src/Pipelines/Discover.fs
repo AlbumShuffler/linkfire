@@ -36,23 +36,24 @@ let private commitMessage (cases: Map<MergeCase, int>) (deleted: Record list) : 
         let lines = records |> List.sortBy _.Number |> List.map (fun r -> $"- %i{r.Number}: %s{r.Title}")
         String.concat "\n" ([ subject; ""; "removed:" ] @ lines)
 
-/// Turns each direct candidate's YouTube link into a browse URL. Stops at the first failure; nothing is written then.
+/// Turns each direct candidate's YouTube link into a browse URL. Stops at the first failed request; nothing is written
+/// then. A missing or unreadable page only empties that candidate's YouTube field (ADR-73).
 let private deriveYouTube (ports: DiscoverPorts) (stored: Record list) (entries: CandidateRecord list) : Task<Result<CandidateRecord list, string>> =
     let log = ports.Log.Emit
     let storedLink (number: int) = stored |> List.tryFind (fun r -> r.Number = number) |> Option.bind _.Links.YouTube
-    let rec step (remaining: CandidateRecord list) (acc: CandidateRecord list) (consecutiveNotFound: int) =
+    let rec step (remaining: CandidateRecord list) (acc: CandidateRecord list) =
         task {
             match remaining with
             | [] -> return Ok (List.rev acc)
             | candidate :: rest ->
-                match! derive ports.YouTube candidate.Number consecutiveNotFound (storedLink candidate.Number) (candidate.Links.YouTube |> Option.map _.Url) with
+                match! derive ports.YouTube candidate.Number (storedLink candidate.Number) (candidate.Links.YouTube |> Option.map _.Url) with
                 | Error error ->
                     log Warning Log.Event.DiscoverYouTubeFail
                         [ Log.Field.Number, I candidate.Number; Log.Field.Kind, S (resolveErrorKind error)
                           Log.Field.Status, (match resolveErrorStatus error with Some s -> I s | None -> Null)
                           Log.Field.Detail, (match resolveErrorDetail error with Some d -> S d | None -> Null) ]
                     return Error (youtubeErrorText error)
-                | Ok (derivation, notFound) ->
+                | Ok derivation ->
                     let youtube =
                         match derivation with
                         | Derived link -> link
@@ -62,9 +63,13 @@ let private deriveYouTube (ports: DiscoverPorts) (stored: Record list) (entries:
                         | NotFound ->
                             log Warning Log.Event.DiscoverYouTubeUnresolved [ Log.Field.Number, I candidate.Number; Log.Field.Reason, S NotFoundReason ]
                             None
-                    return! step rest ({ candidate with Links.YouTube = youtube } :: acc) notFound
+                        | Unreadable (detail, kept) ->
+                            log Warning Log.Event.DiscoverYouTubeUnresolved
+                                [ Log.Field.Number, I candidate.Number; Log.Field.Reason, S UnreadablePageReason; Log.Field.Detail, S detail ]
+                            kept
+                    return! step rest ({ candidate with Links.YouTube = youtube } :: acc)
         }
-    step entries [] 0
+    step entries []
 
 /// `blacklist` holds the catalogue titles to leave out, as read from the blacklist file (ADR-66).
 let run (blacklist: Set<string>) (ports: DiscoverPorts) : Task<RunOutcome> =
