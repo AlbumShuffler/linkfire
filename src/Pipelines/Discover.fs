@@ -66,7 +66,8 @@ let private deriveYouTube (ports: DiscoverPorts) (stored: Record list) (entries:
         }
     step entries [] 0
 
-let run (ports: DiscoverPorts) : Task<RunOutcome> =
+/// `blacklist` holds the catalogue titles to leave out, as read from the blacklist file (ADR-66).
+let run (blacklist: Set<string>) (ports: DiscoverPorts) : Task<RunOutcome> =
     task {
         let log = ports.Log.Emit
         let observePage (page: Catalogue.TkkgCatalogue.PageReport) =
@@ -77,7 +78,7 @@ let run (ports: DiscoverPorts) : Task<RunOutcome> =
                 log Info Log.Event.DiscoverSkip
                     [ Log.Field.Number, (match skipped.Number with Some n -> I n | None -> Null); Log.Field.Title, S skipped.Title
                       Log.Field.Reason, S (Catalogue.TkkgCatalogue.entrySkipReasonName skipped.Reason) ]
-        match! Catalogue.TkkgCatalogue.crawlObserved ports.Clock.UtcNow observePage ports.FetchPage with
+        match! Catalogue.TkkgCatalogue.crawlObserved blacklist ports.Clock.UtcNow observePage ports.FetchPage with
         | Error errors ->
             log Warning Log.Event.DiscoverCrawlFail [ Log.Field.Errors, I errors.Length; Log.Field.Messages, S (joinErrors errors) ]
             return InfraFailure (joinErrors errors)

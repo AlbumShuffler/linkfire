@@ -29,7 +29,7 @@ let pageUrl (index: int) : string =
 
 /// Why a catalogue entry is left out of the crawl. It is logged, never stored.
 type EntrySkipReason =
-    /// The title is on the blacklist because the site data for it is wrong (ADR-39).
+    /// The title is on the blacklist (ADR-39, ADR-66).
     | Blacklisted
     /// The entry has no episode number, such as a seasonal special (ADR-63).
     | NoEpisodeNumber
@@ -51,13 +51,13 @@ type PageResult = {
     Errors: string list
 }
 
-// Site data is wrong for these entries: each is a special listed under the number of a regular episode (ADR-39).
-let private blacklistedTitles =
-    set [ "Schatten aus der Unterwelt – das Live-Album"                // live recording, listed as 236
-          "Die Weihnachtsgeiseln"                                      // Christmas special, listed as 239
-          "Schreckliche Weihnacht überall (Adventskalender)"           // advent calendar, listed as 221
-          "Das Geheimnis um TKKG (Neuaufnahme)"                        // re-recording, listed as 209
-          "Adventskalender: Ein fast perfektes Weihnachtsmenü" ]       // advent calendar, listed as 208
+/// Reads the blacklist file (ADR-66): one exact tkkg.de title per line. Lines are trimmed; blank lines and lines starting
+/// with '#' are ignored. Pure: the caller reads the file. Comments take a whole line because a title may contain '#'.
+let parseBlacklist (text: string) : Set<string> =
+    text.Split '\n'
+    |> Array.map _.Trim()
+    |> Array.filter (fun line -> line <> "" && not (line.StartsWith '#'))
+    |> Set.ofArray
 
 let private extractContent (page: string) : Result<string, string> =
     let startIndex = page.IndexOf startMarker
@@ -122,19 +122,19 @@ let private parseEntry (node: HtmlNode) : Result<CandidateRecord, string> =
 
 /// An entry is skipped when its title is blacklisted, or when it has a title but no episode number. An entry
 /// without a title, or with more than one number heading, is not skipped: parseEntry reports it as an error.
-let private skippedOf (node: HtmlNode) : SkippedEntry option =
+let private skippedOf (blacklist: Set<string>) (node: HtmlNode) : SkippedEntry option =
     match singleText titleXPath node with
     | Ok (Some title) when not (String.IsNullOrWhiteSpace title) ->
         let numberText = singleText numberXPath node
         let number = numberText |> Result.toOption |> Option.flatten |> Option.bind tryParseNumber
-        if blacklistedTitles.Contains title then Some { Number = number; Title = title; Reason = Blacklisted }
+        if blacklist.Contains title then Some { Number = number; Title = title; Reason = Blacklisted }
         else
             match numberText with
             | Ok _ when number.IsNone -> Some { Number = None; Title = title; Reason = NoEpisodeNumber }
             | _ -> None
     | _ -> None
 
-let parsePage (page: string) : PageResult =
+let parsePage (blacklist: Set<string>) (page: string) : PageResult =
     match extractContent page with
     | Error e -> { Entries = []; Skipped = []; Errors = [ e ] }
     | Ok content ->
@@ -145,7 +145,7 @@ let parsePage (page: string) : PageResult =
             |> Option.ofObj
             |> Option.map List.ofSeq
             |> Option.defaultValue []
-        let classified = nodes |> List.map (fun n -> n, skippedOf n)
+        let classified = nodes |> List.map (fun n -> n, skippedOf blacklist n)
         let results = classified |> List.filter (fun (_, skipped) -> skipped.IsNone) |> List.map (fst >> parseEntry)
         { Entries = results |> List.choose (function Ok e -> Some e | Error _ -> None)
           Skipped = classified |> List.choose snd
@@ -165,7 +165,7 @@ let private pageError (index: int) (error: string) : string = $"page %i{index}: 
 /// Walks the catalogue pages in order from `firstPage`. Stops at the first page without entries or skipped entries, or at
 /// a page whose entries and skipped entries were all seen already (the site repeating itself). Any fetch, parse or duplicate error fails the whole crawl.
 /// `observe` is called once per attempted page, in order. `now` is the only time source.
-let crawlObserved (now: unit -> DateTimeOffset) (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+let crawlObserved (blacklist: Set<string>) (now: unit -> DateTimeOffset) (observe: PageReport -> unit) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
     let elapsedSince (start: DateTimeOffset) = int (now () - start).TotalMilliseconds
     let rec step (index: int) (acc: CandidateRecord list) (skippedTitles: Set<string>) (errors: string list) =
         task {
@@ -175,7 +175,7 @@ let crawlObserved (now: unit -> DateTimeOffset) (observe: PageReport -> unit) (f
                 observe { Page = index; Url = pageUrl index; Entries = 0; Errors = 1; ElapsedMs = elapsedSince started; Skipped = [] }
                 return Error (errors @ [ pageError index e ])
             | Ok html ->
-                let page = parsePage html
+                let page = parsePage blacklist html
                 observe { Page = index; Url = pageUrl index; Entries = page.Entries.Length; Errors = page.Errors.Length
                           ElapsedMs = elapsedSince started; Skipped = page.Skipped }
                 let errors = errors @ (page.Errors |> List.map (pageError index))
@@ -192,5 +192,5 @@ let crawlObserved (now: unit -> DateTimeOffset) (observe: PageReport -> unit) (f
         }
     step firstPage [] Set.empty []
 
-let crawl (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
-    crawlObserved (fun () -> DateTimeOffset.UnixEpoch) ignore fetchPage
+let crawl (blacklist: Set<string>) (fetchPage: int -> Task<Result<string, string>>) : Task<Result<CandidateRecord list, string list>> =
+    crawlObserved blacklist (fun () -> DateTimeOffset.UnixEpoch) ignore fetchPage

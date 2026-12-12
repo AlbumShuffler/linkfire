@@ -30,6 +30,13 @@ let ``defaults are applied`` () =
     config.GitHub.Repo.ToString() |> should equal "owner/records"
     config.LogLevel |> should equal Info
     config.LinkfirePauseMs |> should equal 60000
+    config.BlacklistPath |> should equal "config/blacklist.txt"
+
+[<Fact>]
+let ``blacklist path is read from LINKFIRE_BLACKLIST_PATH`` () =
+    let config = load (env (valid @ [ "LINKFIRE_BLACKLIST_PATH", "/etc/linkfire/blacklist.txt" ])) |> expectOk
+
+    config.BlacklistPath |> should equal "/etc/linkfire/blacklist.txt"
 
 [<Fact>]
 let ``data path and branch are read from their own variables`` () =

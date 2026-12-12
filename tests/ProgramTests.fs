@@ -189,3 +189,18 @@ let ``a disposal failure after an outcome keeps the outcome's exit code and adds
         Expect.equal
             (code, [ { Lvl = Warning; Event = Log.Event.RunEnd; Fields = fields @ disposeFields } ])
             (runGuardedWith (Ok (outcome, Some dispose)))
+
+[<Fact>]
+let ``loadBlacklist reads and parses the file`` () =
+    let path = IO.Path.GetTempFileName()
+    try
+        IO.File.WriteAllText(path, "# comment\nDie Weihnachtsgeiseln\n")
+        Expect.equal (Ok (set [ "Die Weihnachtsgeiseln" ])) (loadBlacklist path).Result
+    finally IO.File.Delete path
+
+[<Fact>]
+let ``a missing blacklist file is an error that names the path, not an empty blacklist`` () =
+    let path = IO.Path.Combine(IO.Path.GetTempPath(), $"missing-blacklist-%s{Guid.NewGuid().ToString()}.txt")
+    match (loadBlacklist path).Result with
+    | Error message -> message |> should startWith $"blacklist %s{path} could not be read: "
+    | Ok _ -> failwith "a missing blacklist file must be an error"

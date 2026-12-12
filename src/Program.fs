@@ -1,6 +1,7 @@
 module Program
 
 open System
+open System.IO
 open System.Net.Http
 open System.Threading.Tasks
 open KassettenWechsler.Linkfire
@@ -90,11 +91,26 @@ let guarded (logger: Logger) (body: unit -> Task<Result<RunOutcome * exn option,
         | Error cause -> return logFatal logger { Cause = cause; DisposeError = None }
     }
 
-let private runDiscover (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<RunOutcome> =
+/// Reads and parses the blacklist file. A missing or unreadable file is an error, never an empty blacklist: crawling
+/// without it would fail on the specials' duplicate numbers or keep episodes that were meant to be left out (ADR-66).
+let loadBlacklist (path: string) : Task<Result<Set<string>, string>> =
     task {
-        use http = new HttpClient(Timeout = Config.requestTimeout)
-        let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; YouTube = youtube; Clock = clock; Log = logger }
-        return! Pipelines.Discover.run ports
+        try
+            let! content = File.ReadAllTextAsync path
+            return Ok (Catalogue.TkkgCatalogue.parseBlacklist content)
+        with ex -> return Error $"blacklist %s{path} could not be read: %s{ex.Message}"
+    }
+
+/// The blacklist is read before anything is fetched.
+let private runDiscover (blacklistPath: string) (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<RunOutcome> =
+    task {
+        match! loadBlacklist blacklistPath with
+        | Error message -> return InfraFailure message
+        | Ok blacklist ->
+            logger.Emit Info Log.Event.DiscoverBlacklist [ Log.Field.Path, S blacklistPath; Log.Field.Count, I blacklist.Count ]
+            use http = new HttpClient(Timeout = Config.requestTimeout)
+            let ports : DiscoverPorts = { FetchPage = Adapters.TkkgHttp.fetchPage http; Store = store; YouTube = youtube; Clock = clock; Log = logger }
+            return! Pipelines.Discover.run blacklist ports
     }
 
 /// Not `use`: in `task`, FSharp.Core drops a DisposeAsync that faults (only a synchronous throw escapes), which would hide
@@ -136,7 +152,7 @@ let private runCommand (command: Command) (config: Config.AppConfig) (logger: Lo
         let youtube = Adapters.YouTubeMusicHttp.create youtubeClient pacer logger
         match command with
         | Command.Discover ->
-            let! outcome = runDiscover store youtube logger
+            let! outcome = runDiscover config.BlacklistPath store youtube logger
             return Ok (outcome, None)
         | Command.Resolve -> return! runResolve (fun () -> Adapters.LinkfireBrowser.create pacer logger) _.Resolver store youtube logger
     }

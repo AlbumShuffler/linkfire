@@ -37,6 +37,9 @@ module Event =
     let CataloguePage = "catalogue.page"
 
     [<Literal>]
+    let DiscoverBlacklist = "discover.blacklist"
+
+    [<Literal>]
     let DiscoverSkip = "discover.skip"
 
     [<Literal>]

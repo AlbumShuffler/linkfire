@@ -31,7 +31,7 @@ let private ok (commit: string) : WriteRequest -> Result<string, StoreError> = f
 
 let private run (fetch: CatalogueFetch) (store: Captured) : RunOutcome * (unit -> LogEntry list) =
     let logger, events = collectingLogger ()
-    let outcome = Pipelines.Discover.run { FetchPage = fetch; Store = store.Store; YouTube = noYouTube; Clock = fixedClock; Log = logger }
+    let outcome = Pipelines.Discover.run specialsBlacklist { FetchPage = fetch; Store = store.Store; YouTube = noYouTube; Clock = fixedClock; Log = logger }
     outcome.Result, events
 
 [<Fact>]
@@ -207,7 +207,7 @@ let ``catalogue.page reports each page's fields and the time its fetch took`` ()
         pages index
     let logger, events = collectingLogger ()
 
-    (Pipelines.Discover.run { FetchPage = slowFetch; Store = store.Store; YouTube = noYouTube; Clock = clock; Log = logger }).Result |> ignore
+    (Pipelines.Discover.run specialsBlacklist { FetchPage = slowFetch; Store = store.Store; YouTube = noYouTube; Clock = clock; Log = logger }).Result |> ignore
 
     events () |> List.filter (fun e -> e.Event = Log.Event.CataloguePage) |> List.map _.Fields
     |> should equal [ [ Log.Field.Page, I 1; Log.Field.Url, S "https://www.tkkg.de/produkte/hoerspiele?page=1"; Log.Field.Entries, I 1; Log.Field.Errors, I 0; Log.Field.ElapsedMs, I 250 ]
@@ -239,7 +239,7 @@ let private directEntryWith (number: int) (hrefs: string list) : string =
 let private runWithYouTube (page: string) (store: Captured) (youtube: YouTubeMusicLookup) : RunOutcome * (unit -> LogEntry list) =
     let logger, events = collectingLogger ()
     let ports : DiscoverPorts = { FetchPage = pagesFetch [ page ]; Store = store.Store; YouTube = youtube; Clock = fixedClock; Log = logger }
-    (Pipelines.Discover.run ports).Result, events
+    (Pipelines.Discover.run specialsBlacklist ports).Result, events
 
 let private directSpotify = "https://open.spotify.com/album/s241"
 

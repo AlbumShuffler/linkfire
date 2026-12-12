@@ -24,6 +24,7 @@ let ``log event names are pinned`` () =
               "RunStop", "run.stop"
               "ConfigError", "config.error"
               "CataloguePage", "catalogue.page"
+              "DiscoverBlacklist", "discover.blacklist"
               "DiscoverSkip", "discover.skip"
               "DiscoverCrawlOk", "discover.crawl.ok"
               "DiscoverCrawlFail", "discover.crawl.fail"
@@ -112,5 +113,6 @@ let ``logged tag values are pinned`` () =
 [<Fact>]
 let ``environment variable names are pinned`` () =
     [ Config.Env.GitHubToken; Config.Env.GitHubRepo; Config.Env.DataPath; Config.Env.DataBranch
-      Config.Env.LogLevel; Config.Env.LinkfirePauseMs ]
-    |> should equal [ "GITHUB_TOKEN"; "GITHUB_REPO"; "LINKFIRE_DATA_PATH"; "LINKFIRE_DATA_BRANCH"; "LOG_LEVEL"; "LINKFIRE_PAUSE_MS" ]
+      Config.Env.LogLevel; Config.Env.LinkfirePauseMs; Config.Env.BlacklistPath ]
+    |> should equal [ "GITHUB_TOKEN"; "GITHUB_REPO"; "LINKFIRE_DATA_PATH"; "LINKFIRE_DATA_BRANCH"; "LOG_LEVEL"; "LINKFIRE_PAUSE_MS"
+                      "LINKFIRE_BLACKLIST_PATH" ]

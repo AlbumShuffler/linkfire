@@ -5,6 +5,8 @@ open Xunit
 open KassettenWechsler.Linkfire
 open Catalogue.TkkgCatalogue
 
+let private parsePage = parsePage Set.empty
+
 let private pageOf (entries: string list) =
     let body = String.concat "\n" entries
     $"""<html><body>

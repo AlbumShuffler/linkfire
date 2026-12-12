@@ -6,6 +6,11 @@ open FsUnit.Xunit
 open KassettenWechsler.Linkfire
 open Catalogue.TkkgCatalogue
 
+// The catalogue functions with the specials blacklist, so each test reads as before the blacklist became a file (ADR-66).
+let private parsePage = parsePage TestSupport.specialsBlacklist
+let private crawl = crawl TestSupport.specialsBlacklist
+let private crawlObserved = crawlObserved TestSupport.specialsBlacklist
+
 let private linkEntry (number: string) (linkfireHref: string) =
     $"""<div id="detail{number}"><h3>Titel {number}</h3><h4>Folge {number}: Test</h4><h5>Inhalt</h5><p>Beschreibung {number}</p><a href="{linkfireHref}"><span>Jetzt anhören</span></a></div>"""
 
@@ -297,3 +302,40 @@ let ``crawl continues past a page whose only entries are skipped`` () =
 let ``a youtube music link of a direct entry is kept as the raw candidate url`` () =
     let page = parsePage (pageOf [ directEntry "241" [ "https://music.youtube.com/playlist?list=OLAK5uy_abc" ] ])
     page.Entries.Head.Links.YouTube |> Option.map _.Url |> should equal (Some "https://music.youtube.com/playlist?list=OLAK5uy_abc")
+
+[<Fact>]
+let ``parseBlacklist keeps trimmed titles and ignores blank and comment lines`` () =
+    let text = "# specials\r\n  Die Weihnachtsgeiseln  \r\n\r\n   # indented comment\nSchutzgeld für Dämonen\n"
+    Catalogue.TkkgCatalogue.parseBlacklist text |> should equal (set [ "Die Weihnachtsgeiseln"; "Schutzgeld für Dämonen" ])
+
+[<Fact>]
+let ``parseBlacklist keeps a '#' inside a title`` () =
+    Catalogue.TkkgCatalogue.parseBlacklist "Folge #1 – Neuaufnahme" |> should equal (set [ "Folge #1 – Neuaufnahme" ])
+
+[<Fact>]
+let ``parseBlacklist of an empty file is an empty blacklist`` () =
+    Catalogue.TkkgCatalogue.parseBlacklist "" |> should equal Set.empty<string>
+
+[<Fact>]
+let ``a regular episode on the blacklist is skipped like a special`` () =
+    let page =
+        Catalogue.TkkgCatalogue.parsePage (set [ "Schutzgeld für Dämonen" ])
+            (pageOf [ TestSupport.linkEntry 218 "Schutzgeld für Dämonen" "https://linkfire.com/218"
+                      linkEntry "219" "https://linkfire.com/219" ])
+    page.Entries |> List.map _.Number |> should equal [ 219 ]
+    page.Skipped |> should equal [ { Number = Some 218; Title = "Schutzgeld für Dämonen"; Reason = Blacklisted } ]
+
+/// The repository's config/blacklist.txt, found by walking up from the test binaries.
+let private shippedBlacklistPath () : string =
+    let rec up (dir: System.IO.DirectoryInfo) =
+        if isNull dir then failwith "config/blacklist.txt not found above the test binaries"
+        else
+            let candidate = System.IO.Path.Combine(dir.FullName, "config", "blacklist.txt")
+            if System.IO.File.Exists candidate then candidate else up dir.Parent
+    up (System.IO.DirectoryInfo System.AppContext.BaseDirectory)
+
+[<Fact>]
+let ``the shipped blacklist file parses to titles without comment markers`` () =
+    let titles = Catalogue.TkkgCatalogue.parseBlacklist (System.IO.File.ReadAllText(shippedBlacklistPath ()))
+    titles.IsEmpty |> should equal false
+    titles |> Set.forall (fun t -> not (t.StartsWith '#') && t = t.Trim()) |> should equal true

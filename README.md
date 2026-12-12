@@ -52,6 +52,7 @@ All configuration comes from environment variables.
 | `LINKFIRE_DATA_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
 | `LINKFIRE_DATA_BRANCH` | no | `main` | both | Branch to read from and commit to. |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug`. |
+| `LINKFIRE_BLACKLIST_PATH` | no | `config/blacklist.txt` | discover | Blacklist file (see [Blacklist](#blacklist)), relative to the working directory. A missing or unreadable file makes `discover` exit 1. |
 | `LINKFIRE_PAUSE_MS` | no | `60000` | both | Pause in milliseconds before each external request after the first of a run: each Linkfire page load (`resolve`) and each YouTube Music playlist page (both commands). At the default, an hourly run resolves about 59 records at most. |
 
 Example:
@@ -61,6 +62,14 @@ export GITHUB_TOKEN=github_pat_...
 export GITHUB_REPO=yourname/linkfire-data
 dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- discover
 ```
+
+### Blacklist
+
+`config/blacklist.txt` lists the tkkg.de titles that `discover` leaves out: one exact title per line, as the site shows it (case-sensitive; surrounding spaces are ignored). Lines starting with `#` and blank lines are ignored; a comment must take a whole line, because a title may contain `#`. Each skipped entry is logged as `discover.skip`.
+
+Use it for specials that tkkg.de lists under the number of a regular episode (the crawl fails on the duplicate number otherwise) and for episodes that cannot be resolved. A blacklisted episode is left out of the data entirely: the next `discover` run deletes its record, including all of its provider links. Removing a title from the file brings the episode back with the next `discover` run, after which `resolve` resolves it again.
+
+The workflows read the file from the checked-out commit, so a change takes effect when it is pushed to `main`. To apply it at once, start `discover` by hand (see [GitHub Actions](#github-actions)).
 
 ## Running
 
@@ -122,7 +131,8 @@ Useful events:
 | `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
 | `discover.delete` | Numbers of the records `discover` removed (only when something was removed). |
 | `discover.validate.fail` | Catalogue entries rejected before any write. |
-| `discover.skip` | A catalogue entry left out of the crawl, with its `number`, `title` and `reason`: `blacklisted` (the title is on the blacklist because the site data is wrong) or `no_episode_number` (an entry without an episode number, such as a seasonal special). |
+| `discover.blacklist` | The blacklist file was read, with its `path` and the `count` of titles. |
+| `discover.skip` | A catalogue entry left out of the crawl, with its `number`, `title` and `reason`: `blacklisted` (the title is in the blacklist file) or `no_episode_number` (an entry without an episode number, such as a seasonal special). |
 | `record.ok` / `record.retain` | A record was resolved, with its `url` and `elapsed_ms` (`record.ok`). `retain` means some fields kept their old value. |
 | `record.fail` | A record could not be resolved, with its `url`, `elapsed_ms` and `detail`. `kind` gives the category; `detail` gives the cause when there is one. |
 | `record.youtube_skip` / `record.youtube_unresolved` | A YouTube link was not an album link and was ignored (`skip`), or YouTube Music had no page for the album (`unresolved`, `reason = not_found`). |

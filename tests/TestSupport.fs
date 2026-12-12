@@ -9,6 +9,14 @@ let now = DateTimeOffset(2026, 10, 5, 12, 0, 0, TimeSpan.Zero)
 
 let fixedClock : Clock = { UtcNow = fun () -> now }
 
+/// The specials of the shipped blacklist file, fixed here so catalogue tests do not depend on the file's contents.
+let specialsBlacklist : Set<string> =
+    set [ "Schatten aus der Unterwelt – das Live-Album"
+          "Die Weihnachtsgeiseln"
+          "Schreckliche Weihnacht überall (Adventskalender)"
+          "Das Geheimnis um TKKG (Neuaufnahme)"
+          "Adventskalender: Ein fast perfektes Weihnachtsmenü" ]
+
 let emptyPage =
     "<html><body><!-- DO NOT REMOVE THIS COMMENT: LIST START --><!-- DO NOT REMOVE THIS COMMENT: LIST END --></body></html>"
 

@@ -1,0 +1,23 @@
+# Catalogue entries that `discover` leaves out (ADR-39, ADR-66).
+#
+# One exact tkkg.de title per line, as the site shows it (case-sensitive; surrounding spaces are ignored).
+# Lines starting with '#' and blank lines are ignored. A comment must take a whole line, because a title may contain '#'.
+# A blacklisted episode is left out of records.json entirely: the next discover run deletes its record,
+# including all of its provider links.
+# The program reads this file at runtime; to point it at another file, set LINKFIRE_BLACKLIST_PATH.
+
+# Specials that tkkg.de lists under the number of a regular episode:
+# live recording, listed as 236
+Schatten aus der Unterwelt – das Live-Album
+# Christmas special, listed as 239
+Die Weihnachtsgeiseln
+# advent calendar, listed as 221
+Schreckliche Weihnacht überall (Adventskalender)
+# re-recording, listed as 209
+Das Geheimnis um TKKG (Neuaufnahme)
+# advent calendar, listed as 208
+Adventskalender: Ein fast perfektes Weihnachtsmenü
+
+# Regular episodes that cannot be resolved:
+# 218: Linkfire links a YouTube Music playlist whose page names a different playlist as canonical, which stops resolve
+Schutzgeld für Dämonen

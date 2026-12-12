@@ -32,6 +32,7 @@ type AppConfig = {
     GitHub          : GitHubConfig
     LogLevel        : Level
     LinkfirePauseMs : int
+    BlacklistPath   : string
 }
 
 let private ownerPattern = Regex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$", RegexOptions.CultureInvariant)
@@ -59,8 +60,13 @@ module Env =
     [<Literal>]
     let LinkfirePauseMs = "LINKFIRE_PAUSE_MS"
 
+    [<Literal>]
+    let BlacklistPath = "LINKFIRE_BLACKLIST_PATH"
+
 let private defaultPath = "data/records.json"
 let private defaultBranch = "main"
+/// Relative to the working directory: the repository root, where the workflows run the program (ADR-66).
+let private defaultBlacklistPath = "config/blacklist.txt"
 let private defaultLogLevel = Info
 let private selectableLevels = [ Info; Debug ]
 
@@ -103,12 +109,14 @@ let load (lookup: string -> string option) : Result<AppConfig, string list> =
     let gitRef = Ok (withDefault Env.DataBranch defaultBranch)
     let level = parseLogLevel (withDefault Env.LogLevel (Log.levelName defaultLogLevel))
     let pause = parsePauseMs (withDefault Env.LinkfirePauseMs (string defaultLinkfirePauseMs))
+    let blacklistPath = withDefault Env.BlacklistPath defaultBlacklistPath
 
     match token, repo, path, gitRef, level, pause with
     | Ok t, Ok r, Ok p, Ok g, Ok l, Ok ms ->
         Ok { GitHub = { Token = t; Repo = r; Path = p; Ref = g }
              LogLevel = l
-             LinkfirePauseMs = ms }
+             LinkfirePauseMs = ms
+             BlacklistPath = blacklistPath }
     | _ ->
         Error (
             [ errorsOf token; errorsOf repo; errorsOf level; errorsOf pause ]

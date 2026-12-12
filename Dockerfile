@@ -17,5 +17,6 @@ RUN useradd --create-home --uid 10001 linkfire \
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 COPY --from=build /app .
+COPY config/ config/
 USER linkfire
 ENTRYPOINT ["dotnet", "KassettenWechsler.Linkfire.dll"]

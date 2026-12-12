@@ -14,12 +14,24 @@ let private resolveTimeoutMs = 60000
 /// Pages the shared crawl attempted, in order.
 let private crawledPages = ResizeArray<Catalogue.TkkgCatalogue.PageReport>()
 
+/// The repository's config/blacklist.txt, the file the workflows use, found by walking up from the test binaries.
+let private shippedBlacklistPath () : string =
+    let rec up (dir: IO.DirectoryInfo) =
+        if isNull dir then failwith "config/blacklist.txt not found above the test binaries"
+        else
+            let candidate = IO.Path.Combine(dir.FullName, "config", "blacklist.txt")
+            if IO.File.Exists candidate then candidate else up dir.Parent
+    up (IO.DirectoryInfo AppContext.BaseDirectory)
+
 /// One crawl per test run, shared by both tests so tkkg.de is fetched once. Forced only after requireLive.
 let private crawlOnce : Lazy<Task<Result<CandidateRecord list, string list>>> =
     lazy (
         task {
-            use client = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
-            return! Catalogue.TkkgCatalogue.crawlObserved (fun () -> DateTimeOffset.UtcNow) crawledPages.Add (Adapters.TkkgHttp.fetchPage client)
+            match! Program.loadBlacklist (shippedBlacklistPath ()) with
+            | Error message -> return Error [ message ]
+            | Ok blacklist ->
+                use client = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
+                return! Catalogue.TkkgCatalogue.crawlObserved blacklist (fun () -> DateTimeOffset.UtcNow) crawledPages.Add (Adapters.TkkgHttp.fetchPage client)
         })
 
 let private crawlErrorText (errors: string list) : string =

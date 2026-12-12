@@ -125,7 +125,7 @@ For every `number` seen in this week's scrape, compared against the previous rec
 
 ### 3.5 Catalogue site
 
-The catalogue is tkkg.de. Its selectors, pagination (from page 1) and the blacklist of entries with wrong site data are in `implementation_architecture.md` §5.2, ADR-39, ADR-63 and ADR-64.
+The catalogue is tkkg.de. Its selectors, pagination (from page 1) and the blacklist of left-out entries (the file `config/blacklist.txt`) are in `implementation_architecture.md` §5.2, ADR-39, ADR-63, ADR-64 and ADR-66.
 
 ## 4. Process 2 — Resolution (hourly)
 

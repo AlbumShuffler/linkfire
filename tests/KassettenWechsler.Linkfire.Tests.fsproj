@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <Compile Include="Expect.fs" />
+    <Compile Include="TestSupport.fs" />
     <Compile Include="CatalogueTests.fs" />
     <Compile Include="TkkgPageTests.fs" />
     <Compile Include="LinkfireExtractionTests.fs" />
@@ -22,7 +23,6 @@
     <Compile Include="LogNamesTests.fs" />
     <Compile Include="ConsoleLoggerTests.fs" />
     <Compile Include="GitHubStoreTests.fs" />
-    <Compile Include="TestSupport.fs" />
     <Compile Include="ProgramTests.fs" />
     <Compile Include="DiscoverPipelineTests.fs" />
     <Compile Include="ResolvePipelineTests.fs" />

@@ -211,6 +211,7 @@ No configuration files. All runtime settings come from environment variables, pa
 | `LINKFIRE_DATA_PATH` | no | `data/records.json` | both | path of the records file (ADR-65) |
 | `LINKFIRE_DATA_BRANCH` | no | `main` | both | branch for read and write (ADR-65) |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug` |
+| `LINKFIRE_BLACKLIST_PATH` | no | `config/blacklist.txt` | discover | blacklist file, relative to the working directory; read by `Program.loadBlacklist` before the crawl; missing or unreadable → `InfraFailure` (exit 1) (ADR-66) |
 | `LINKFIRE_PAUSE_MS` | no | `60000` | resolve, discover | shared pacer: pause before each external request except the first of the run (each Linkfire navigation; each YouTube Music playlist fetch). For `discover` only YouTube fetches are paced. An invalid value is an error for both commands (ADR-49, ADR-54) |
 
 Config errors are collected and returned as `Error [...]`; `Program` maps them to exit 1 before any effect runs.
@@ -234,7 +235,7 @@ Hardcoded constants (unchanged from the port unless marked):
 
 Pagination (decision 6, amended by ADR-64): fetch `?page=1`, `?page=2`, … The site numbers its pages from 1 and serves `?page=0` as a copy of `?page=1`. Stop when a page has no entries and no skipped entries (end). A page with errors is a failure. A page whose entries all have numbers already seen and whose skipped entries all have titles already seen stops the crawl. Any error or duplicate number fails the whole crawl.
 
-Skipped entries (ADR-39, ADR-63): an entry is skipped, logged as `discover.skip` and never stored when its title is blacklisted (`reason` = `blacklisted`) or when it has a title but no episode number (`reason` = `no_episode_number`). An entry without a title, or with more than one number heading, is still an error.
+Skipped entries (ADR-39, ADR-63, ADR-66): an entry is skipped, logged as `discover.skip` and never stored when its title is in the blacklist file (`reason` = `blacklisted`) or when it has a title but no episode number (`reason` = `no_episode_number`). An entry without a title, or with more than one number heading, is still an error.
 
 Retries: **remove** the 5×5 s retry loop from the ported `fetchPageHttp`. The non-goal in `new_spec.md` §5 rules out in-process retry; the weekly scheduler re-runs on failure. `[Accepted]`; confirmed by the user, retries may return in a later version.
 
@@ -388,6 +389,7 @@ Cases 1–2 are the only ones that change the key set. A Linkfire-sourced record
 | `catalogue.page` | debug | discover | `page` (index), `url`, `entries` (count), `errors` (count), `elapsed_ms` |
 | `discover.crawl.ok` | info | discover | `entries` (count) |
 | `discover.crawl.fail` | warning | discover | `errors` (count), `messages` (error strings joined with "; ") |
+| `discover.blacklist` | info | discover | `path`, `count` (titles in the blacklist file) (ADR-66) |
 | `discover.skip` | info | discover | `number` (int or null), `title`, `reason` (`blacklisted`, ADR-39, or `no_episode_number`, ADR-63) |
 | `discover.entry` | debug | discover | `number`, `title` |
 | `discover.validate.fail` | warning | discover | `errors` (list of strings) |
@@ -514,7 +516,7 @@ Out of scope for the unit tests: live tkkg.de, live GitHub, live Linkfire, real 
 | ADR-36 | Real-browser smoke test of `LinkfireBrowser` is postponed; not attempted | Superseded | the opt-in live tests in `integration_tests/` resolve one Linkfire page through Chromium (README "Live integration tests") |
 | ADR-37 | Browser failures keep the category `Timeout`, and `Timeout` carries a `detail` string (stage, exception type, message). `LinkfireResolver.Resolve` takes the episode number as well as the URL so the adapter can log `resolve.navigate` with it. Logs only; no change to outcomes or exit codes | Proposed | refines ADR-35; logging brief |
 | ADR-38 | `DiscoverPorts` gains a `Clock`, used only for `elapsed_ms` in `catalogue.page`. `Reconciliation` carries per-number decisions for the debug `discover.reconcile` event. Reconciliation results unchanged | Proposed | refines §4 note; logging brief |
-| ADR-39 | Blacklisted catalogue titles excluded by exact trimmed title; reasons: site data error (a special listed under a regular episode's number); keyed by title in code. Five entries: the live album (236), Die Weihnachtsgeiseln (239), two advent calendars (221, 208) and the Neuaufnahme (209) | Accepted | user decision; three entries added 2026-12-11 |
+| ADR-39 | Blacklisted catalogue titles excluded by exact trimmed title; reasons: site data error (a special listed under a regular episode's number); keyed by title. Five entries: the live album (236), Die Weihnachtsgeiseln (239), two advent calendars (221, 208) and the Neuaufnahme (209). Amended by ADR-66: the titles live in `config/blacklist.txt`, not in code | Accepted | user decision; three entries added 2026-12-11 |
 | ADR-40 | Chromium is installed at runtime by `Microsoft.Playwright.Program.Main(["install"; "chromium"])` on first browser use (once per `Session`, before launch). A non-zero exit code or exception yields `BrowserUnavailable` with the reason in `detail`; the exit code is logged, the installer output is not | Accepted | user decision; supersedes ADR-28 |
 | ADR-41 | Stored URLs are https only (user decision) | Accepted | `http` rejected by `Core.Validation` and `Core.RecordCodec`; `Core.Providers` drops http provider links |
 | ADR-42 | New nullable provider field `youtube_music_url`, same sourced-state rules as the other provider fields | Accepted | youtube_music_design D1 |
@@ -541,6 +543,7 @@ Out of scope for the unit tests: live tkkg.de, live GitHub, live Linkfire, real 
 | ADR-63 | A catalogue entry with a title but no episode number (a seasonal special) is skipped and logged as `discover.skip` with `reason` = `no_episode_number`; it is never stored. Blacklisted titles log `reason` = `blacklisted`. Amends ADR-34 for missing numbers only | Accepted | user decision: seasonal releases appear every year and the site data is not ours to fix |
 | ADR-64 | The catalogue crawl starts at `?page=1` (`TkkgCatalogue.firstPage`). tkkg.de numbers its pages from 1 and serves `?page=0` as a copy of `?page=1`, so a crawl from 0 took page 1 for a repeat and stopped after the first page; `discover` would then have deleted every record listed on later pages. The repeat check also compares skipped titles, so a repeated page of skipped entries ends the crawl. The live crawl test requires at least two pages with entries | Accepted | user decision; supersedes ADR-07; found by the live test on 2026-12-11 |
 | ADR-65 | Both commands run in GitHub Actions in this (public) repository, one workflow each: `.github/workflows/discover.yml` (Fridays 03:17 UTC, when new episodes usually appear) and `.github/workflows/resolve.yml` (hourly). One run at a time across both (shared concurrency group `linkfire-data`). The records live in the private repository `AlbumShuffler/linkfire-data`, written with a fine-grained token in the secret `DATA_REPO_TOKEN` (Contents read and write on that repository only). `GITHUB_PATH` and `GITHUB_REF` are renamed to `LINKFIRE_DATA_PATH` and `LINKFIRE_DATA_BRANCH`, because the Actions runner sets those names and a workflow cannot override them. Exit 2 passes the workflow run with a warning; 1 and 3 fail it | Accepted | user decision: public tool repository, private data repository |
+| ADR-66 | The blacklist is a file, `config/blacklist.txt` (path `LINKFIRE_BLACKLIST_PATH`, default relative to the working directory), so it changes without a code change. Format: one exact tkkg.de title per line, trimmed; blank lines and whole-line `#` comments ignored (`Catalogue.TkkgCatalogue.parseBlacklist`, pure). `Program.loadBlacklist` reads it before the crawl; a missing or unreadable file is `InfraFailure`, never an empty blacklist. `parsePage`, `crawlObserved`, `crawl` and `Pipelines.Discover.run` take the set as a parameter. The blacklist also takes regular episodes that cannot be resolved: 218 "Schutzgeld für Dämonen", whose YouTube Music playlist names another playlist as canonical and stopped every resolve run (ADR-47). A blacklisted episode is deleted from the records by the next `discover`, with all of its links | Accepted | user decision 2026-12-11 |
 
 ---
 
