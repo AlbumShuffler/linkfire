@@ -8,7 +8,7 @@
 This supersedes the single-process design in `spec.md`. The system is now split into **two independent processes** sharing one GitHub-backed JSON "database":
 
 1. **Discovery** — a weekly crawl of a catalogue site (a different domain than Linkfire) that produces the canonical list of entries: title, description, numeric id, and either a Linkfire link or direct provider links.
-2. **Resolution** — an hourly job that reads the catalogue, and for every entry that still only has a Linkfire link, resolves it into direct provider links by visiting Linkfire.
+2. **Resolution**: an hourly job that reads the catalogue and resolves Linkfire-sourced entries into direct provider links by visiting Linkfire. It only visits an entry that has never been resolved or was last checked at least N days ago (§4.4).
 
 Both processes read the full record set from a private GitHub repository, operate on it, and push the updated set back as a single commit. There is no other persistence — git history is the audit trail and the rollback mechanism.
 
@@ -79,7 +79,7 @@ Before any processing, the stored file is validated. A failure aborts the run wi
 
 ## 3. Process 1 — Discovery (weekly)
 
-**Trigger:** runs once per week (externally scheduled; out of scope for this spec).
+**Trigger:** runs once per week. It is scheduled externally, which is out of scope for this spec. The deployment is in `implementation_architecture.md` ADR-67.
 
 **Source:** a catalogue site, on a different domain than Linkfire, that lists all entries with their title, description, numeric id, and either a Linkfire link or direct provider links.
 
@@ -129,16 +129,18 @@ The catalogue is tkkg.de. Its selectors, pagination (from page 1) and the blackl
 
 ## 4. Process 2 — Resolution (hourly)
 
-**Trigger:** external (e.g. a systemd timer), roughly every hour. Out of scope for this spec.
+**Trigger:** runs roughly every hour. It is scheduled externally, which is out of scope for this spec. The deployment is in `implementation_architecture.md` ADR-67.
 
 ### 4.1 Steps
 
 1. Read the full record set from the GitHub repository.
-2. Filter to records that are Linkfire-sourced (`linkfire_url` is non-null) — direct-sourced records are skipped entirely; they are never touched by this process.
-3. Sort the filtered records ascending by `last_checked` (`null` first, then oldest timestamp first; ties broken by `number`).
-4. Visit each record's `linkfire_url` with a headless browser (Playwright) in order, extracting the provider links via configured selectors (as in the original spec §4/§5).
-5. **Stop the entire run** as soon as a record yields a blocking error (HTTP 403/429/401, or a comparable failure) — identical philosophy to the original spec §6.
+2. Filter to records that are Linkfire-sourced (`linkfire_url` is non-null) **and due** (§4.4). Direct-sourced records are skipped entirely; this process never touches them. Linkfire-sourced records that are not due are left exactly as they are.
+3. Sort the due records ascending by `last_checked` (`null` first, then oldest timestamp first; ties broken by `number`).
+4. Take at most the first M due records (the per-run cap, §4.5). Visit each one's `linkfire_url` with a headless browser (Playwright) in order, extracting the provider links via configured selectors (as in the original spec §4/§5).
+5. **Stop the entire run** as soon as a record yields a blocking error (HTTP 403/429/401, or a comparable failure). This is the same approach as the original spec §6.
 6. Push all successfully resolved records (updated provider-url fields + a fresh `last_checked`) back to the repository.
+
+If no record is due, the run ends after step 2 without a commit and without starting a browser (exit code 0). A run that resolves all M records of step 4 ends normally (exit code 0); the due records after them wait for the next runs.
 
 ### 4.2 Failure handling, null-preservation, partial-push rule
 
@@ -152,7 +154,40 @@ Failure categories are defined in §6. The rules are:
 
 ### 4.3 Concurrency with Discovery
 
-Both processes read-modify-write the same GitHub file via base-SHA-guarded commits. Since Discovery (weekly) and Resolution (hourly) can in principle overlap, a write conflict (SHA mismatch) must fail loudly and never overwrite — the losing process simply tries again on its next scheduled run. No automatic retry/rebase is attempted by either process.
+Both processes read-modify-write the same GitHub file via base-SHA-guarded commits. Since Discovery (weekly) and Resolution (hourly) can in principle overlap, a write conflict (SHA mismatch) must fail loudly and never overwrite — the losing process simply tries again on its next scheduled run. No automatic retry/rebase is attempted by either process. The deployment also runs the two one at a time (ADR-67). The guard stays, because a hand edit or a manual run can still race.
+
+### 4.4 Re-check window
+
+A Linkfire-sourced record is **due** when either holds:
+
+- `last_checked` is `null`: never resolved, or reset by Discovery (§3.3: new record, changed `linkfire_url`, switch to Linkfire-sourced).
+- At least N days have passed since `last_checked` (`now − last_checked ≥ N days`; exactly N days is due).
+
+Rules:
+
+- N is configurable (`LINKFIRE_RECHECK_DAYS`). The default is 7 days.
+- Allowed values are whole days from 0 to 365. Any other value is a configuration error (exit code 1).
+- N = 0 makes every record with a past `last_checked` due on every run.
+- A `last_checked` in the future is not due.
+- A record that fails keeps its `last_checked` (§4.2), so it stays due and is tried again on the next run.
+
+Consequences:
+
+- A change on a Linkfire page reaches the stored record within N days plus one run.
+- New and reset records are resolved on the next run.
+- Reason for the window: every Linkfire load and YouTube Music fetch is paced (about one minute each). Visiting every record on every run would take about an hour per run.
+
+### 4.5 Per-run cap
+
+A run resolves at most M due records: the first M of the order in §4.1 step 3.
+
+- M is configurable (`LINKFIRE_MAX_RECORDS`). The default is 30.
+- Allowed values are whole numbers from 1 to 500. Any other value is a configuration error (exit code 1).
+- Reaching the cap is a normal end, not a stop: the resolved records are pushed and the exit code is 0.
+- A failure before the cap follows §4.2 unchanged.
+- The records after the first M stay due. The next runs take them, oldest first.
+
+Reason: a run that the scheduler kills for taking too long commits nothing, and the next run would repeat the same work. The cap keeps each run short enough to finish and commit. It also spreads a large backlog, such as many records that came due at once, over several runs.
 
 ## 5. Non-goals (unchanged from original spec)
 
@@ -181,7 +216,7 @@ Exit codes:
 |---------|------|---------|
 | `discover` | 0 | Pushed, or nothing changed. |
 | `discover` | 1 | Any failure (§3.2, infrastructure). |
-| `resolve` | 0 | Pushed, or nothing to resolve. |
+| `resolve` | 0 | Pushed (all due records, or the first M of them, §4.5), or no record due (§4.4). |
 | `resolve` | 1 | Infrastructure failure, or a browser that fails after the run has started (the process ends; no partial push in v1). |
 | `resolve` | 2 | Stopped on a failure after at least one success; partial results pushed. |
 | `resolve` | 3 | Stopped on the first record; nothing pushed. |

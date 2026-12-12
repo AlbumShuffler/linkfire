@@ -98,7 +98,7 @@ Program.Main : string[] → int
 
 | Source | Provides | Used by |
 |--------|----------|---------|
-| Environment variables | `GITHUB_TOKEN`, `GITHUB_REPO`, `GITHUB_PATH` (default `data/records.json`), `GITHUB_REF` (default `main`), `LOG_LEVEL` | both |
+| Environment variables | `GITHUB_TOKEN`, `GITHUB_REPO`, `LINKFIRE_DATA_PATH` (default `data/records.json`), `LINKFIRE_DATA_BRANCH` (default `main`), `LOG_LEVEL` | both |
 | `catalogue_selectors.json` | Discovery's `FieldSpec` list (title/description/number/links) + navigation policy + pagination strategy | Discovery only |
 | `linkfire_selectors.json` | Resolution's `FieldSpec` list (provider links only — **no longer extracts `number`**) + navigation policy | Resolution only |
 

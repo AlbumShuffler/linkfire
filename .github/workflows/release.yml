@@ -1,0 +1,128 @@
+# Builds the self-contained linux-x64 archive that the data repository AlbumShuffler/linkfire-data downloads and runs
+# (ADR-68). A tag vMAJOR.MINOR.PATCH makes a release that becomes Latest unless a higher version already is; a tag with
+# a -suffix makes a pre-release, which never becomes Latest but can be pinned. The release is published only after the
+# upload, so Latest never lacks the archive. To re-run a failed release, delete its draft first.
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ASSET: kassettenwechsler-linkfire-linux-x64.tar.gz
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # the main check needs origin/main and its history
+          persist-credentials: false   # no write token on disk while restore, build and tests run
+
+      - name: Check tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::tag '$TAG' must be vMAJOR.MINOR.PATCH with an optional -suffix of dot-separated identifiers"
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check that the release commit is on main
+        if: steps.tag.outputs.prerelease != 'true'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::release tags without a suffix must point to a commit on main"
+            exit 1
+          fi
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # Unit tests only; the live tests in integration_tests are never run here.
+      - name: Test
+        run: dotnet test tests/KassettenWechsler.Linkfire.Tests.fsproj -c Release
+
+      # Not single-file and not trimmed: the Playwright driver in .playwright/ must be on disk.
+      - name: Publish
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: >-
+          dotnet publish src/KassettenWechsler.Linkfire.fsproj -c Release -r linux-x64 --self-contained true
+          -p:PublishSingleFile=false -p:PublishTrimmed=false -p:Version="$VERSION"
+          -o "$RUNNER_TEMP/linkfire"
+
+      - name: Add config and VERSION
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp -R config "$RUNNER_TEMP/linkfire/config"
+          printf '%s\n' "$TAG" > "$RUNNER_TEMP/linkfire/VERSION"
+
+      - name: Verify archive contents
+        working-directory: ${{ runner.temp }}/linkfire
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -x KassettenWechsler.Linkfire ] || fail "KassettenWechsler.Linkfire is missing or not executable"
+          [ -x .playwright/node/linux-x64/node ] || fail ".playwright/node/linux-x64/node is missing or not executable"
+          ./.playwright/node/linux-x64/node --version || fail ".playwright/node/linux-x64/node --version failed"
+          [ -f .playwright/package/cli.js ] || fail ".playwright/package/cli.js is missing"
+          cmp config/blacklist.txt "$GITHUB_WORKSPACE/config/blacklist.txt" || fail "config/blacklist.txt differs from the repository"
+          [ "$(cat VERSION)" = "$TAG" ] || fail "VERSION does not equal the tag $TAG"
+          set +e
+          ./KassettenWechsler.Linkfire 2> "$RUNNER_TEMP/usage.txt"
+          code=$?
+          set -e
+          [ "$code" -eq 1 ] || fail "KassettenWechsler.Linkfire without arguments exited $code, expected 1"
+          [ "$(tail -n 1 "$RUNNER_TEMP/usage.txt")" = "usage: KassettenWechsler.Linkfire discover | resolve" ] \
+            || fail "KassettenWechsler.Linkfire without arguments did not print the usage line"
+
+      # No top-level directory in the archive; file modes are kept.
+      - name: Pack
+        run: tar -C "$RUNNER_TEMP/linkfire" -czf "$RUNNER_TEMP/$ASSET" .
+
+      - name: Create and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            gh release create "$TAG" "$RUNNER_TEMP/$ASSET" --verify-tag --draft --title "$TAG" --generate-notes --prerelease
+            gh release edit "$TAG" --draft=false
+            exit 0
+          fi
+          # Drafts and pre-releases are never Latest. An older version tagged later (a fix for an old line) must not
+          # replace a newer Latest, because the data repository runs Latest unless it pins a version.
+          current=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName,isLatest \
+            --jq '.[] | select(.isLatest) | .tagName')
+          gh release create "$TAG" "$RUNNER_TEMP/$ASSET" --verify-tag --draft --title "$TAG" --generate-notes
+          if [ -z "$current" ] || [ "$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)" = "$TAG" ]; then
+            gh release edit "$TAG" --draft=false --latest
+          else
+            gh release edit "$TAG" --draft=false --latest=false
+            echo "::warning::$TAG is lower than the current Latest release $current, so it was published without becoming Latest"
+          fi

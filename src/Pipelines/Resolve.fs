@@ -68,14 +68,24 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
         }
     step queue [] 0
 
-let run (ports: ResolvePorts) : Task<RunOutcome> =
+/// RecheckDays is the re-check window (ADR-69): only records never checked or checked at least that many days ago are due.
+/// MaxRecords is the per-run cap (ADR-71): at most that many due records are resolved; the rest wait for a later run.
+type Settings = { RecheckDays: int; MaxRecords: int }
+
+/// Reaching the cap is a normal end: the records resolved so far are pushed and the outcome is Pushed.
+let run (settings: Settings) (ports: ResolvePorts) : Task<RunOutcome> =
     task {
         let log = ports.Log.Emit
         match! ports.Store.Read () with
         | Error error -> return InfraFailure (storeErrorText error)
         | Ok snapshot ->
-            let queue = Core.Resolution.queue snapshot.Records
-            log Info Log.Event.ResolveQueue [ Log.Field.Count, I queue.Length ]
+            let now = ports.Clock.UtcNow()
+            let { Due = queue; Fresh = fresh; Deferred = deferred } =
+                Core.Resolution.queue now (TimeSpan.FromDays(float settings.RecheckDays)) snapshot.Records
+                |> Core.Resolution.capped settings.MaxRecords
+            log Info Log.Event.ResolveQueue
+                [ Log.Field.Count, I queue.Length; Log.Field.Deferred, I deferred; Log.Field.Fresh, I fresh
+                  Log.Field.RecheckDays, I settings.RecheckDays; Log.Field.MaxRecords, I settings.MaxRecords ]
             if queue.IsEmpty then
                 log Info Log.Event.PushSkip [ Log.Field.Reason, S (skipReasonName QueueEmpty) ]
                 return CleanNoOp

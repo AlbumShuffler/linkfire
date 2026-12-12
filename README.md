@@ -7,24 +7,26 @@ The binary has two commands, each meant to be run by an external scheduler:
 | Command | Schedule | What it does |
 |---------|----------|--------------|
 | `discover` | weekly | Crawls the TKKG catalogue and reconciles the stored records with it. Adds new entries, updates changed ones, and deletes entries that have left the catalogue. |
-| `resolve` | hourly | Visits the Linkfire page of each record that has one, oldest check first, and stores the streaming links it finds. Stops when Linkfire blocks a request. |
+| `resolve` | hourly | Visits the Linkfire page of each record that is due (never resolved, or last checked at least `LINKFIRE_RECHECK_DAYS` days ago), oldest first, and stores the streaming links it finds. Stops when Linkfire blocks a request. |
 
 ## Requirements
 
-- .NET 10 SDK to build, or a published build of the binary to run.
+- .NET 10 SDK to build, or a release archive to run (see [From a release](#from-a-release)); the archive needs no .NET install.
 - No separate Chromium install. `resolve` installs Chromium for Playwright on first use, which needs network access to the Playwright download servers.
-- A private GitHub repository and a fine-grained personal access token for it.
+- A private GitHub repository for the records. The deployed workflows write with the data repository's own `GITHUB_TOKEN` (see [Deployment](#deployment)); a fine-grained personal access token is only needed for local runs.
 
 ## Setup
 
-### 1. Create the data repository
+Steps 1 and 2 are for local runs. The deployed data repository `AlbumShuffler/linkfire-data` already exists, and its workflows need no token from you.
+
+### 1. Create the data repository (for local runs)
 
 1. Create a private GitHub repository, for example `yourname/linkfire-data`.
 2. Add a file `data/records.json` containing exactly `[]` and commit it to `main`.
 
 The app never creates this file. If it is missing, both commands fail with exit code 1.
 
-### 2. Create the access token
+### 2. Create the access token (for local runs)
 
 1. Open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
 2. Under **Repository access**, choose *Only select repositories* and select the data repository.
@@ -47,13 +49,15 @@ All configuration comes from environment variables.
 
 | Variable | Required | Default | Used by | Description |
 |----------|----------|---------|---------|-------------|
-| `GITHUB_TOKEN` | yes | — | both | Fine-grained personal access token from setup step 2. Never logged. |
+| `GITHUB_TOKEN` | yes | — | both | In the data repository's workflows, that repository's own `GITHUB_TOKEN`. For local runs, a fine-grained token with Contents read and write (setup step 2). Never logged. |
 | `GITHUB_REPO` | yes | — | both | `owner/name` of the data repository. |
 | `LINKFIRE_DATA_PATH` | no | `data/records.json` | both | Path of the JSON file in the repository. |
 | `LINKFIRE_DATA_BRANCH` | no | `main` | both | Branch to read from and commit to. |
 | `LOG_LEVEL` | no | `info` | both | `info` or `debug`. |
 | `LINKFIRE_BLACKLIST_PATH` | no | `config/blacklist.txt` | discover | Blacklist file (see [Blacklist](#blacklist)), relative to the working directory. A missing or unreadable file makes `discover` exit 1. |
-| `LINKFIRE_PAUSE_MS` | no | `60000` | both | Pause in milliseconds before each external request after the first of a run: each Linkfire page load (`resolve`) and each YouTube Music playlist page (both commands). At the default, an hourly run resolves about 59 records at most. |
+| `LINKFIRE_PAUSE_MS` | no | `60000` | both | Pause in milliseconds before each external request after the first of a run: each Linkfire page load (`resolve`) and each YouTube Music playlist page (both commands). At the default a record takes about one to two minutes, so a `resolve` run of `LINKFIRE_MAX_RECORDS` (30) records takes about 30 to 60 minutes. |
+| `LINKFIRE_RECHECK_DAYS` | no | `7` | resolve (validated for both) | Re-check window N in days: a Linkfire-sourced record is queued only when `last_checked` is null or at least N days old. Integer `0`–`365` (decimal digits only, no sign); `0` queues every record with a past `last_checked` on every run. Any other value is a configuration error, exit 1, for both commands. |
+| `LINKFIRE_MAX_RECORDS` | no | `30` | resolve (validated for both) | Per-run cap: `resolve` resolves at most this many due records, oldest first; the rest stay due for the next runs. Reaching the cap is a normal end, exit 0. Integer `1`–`500` (decimal digits only, no sign); any other value is a configuration error, exit 1, for both commands. In the data repository's workflows, keep it at 50 or below so a worst-case run (3.5 minutes per record) ends within the 180-minute job timeout. |
 
 Example:
 
@@ -69,7 +73,7 @@ dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- discover
 
 Use it for specials that tkkg.de lists under the number of a regular episode (the crawl fails on the duplicate number otherwise) and for episodes that cannot be resolved. A blacklisted episode is left out of the data entirely: the next `discover` run deletes its record, including all of its provider links. Removing a title from the file brings the episode back with the next `discover` run, after which `resolve` resolves it again.
 
-The workflows read the file from the checked-out commit, so a change takes effect when it is pushed to `main`. To apply it at once, start `discover` by hand (see [GitHub Actions](#github-actions)).
+The file ships in the release archive. A change takes effect when a release containing it is Latest (or pinned in the data repository) and the next `discover` runs. To apply it at once, tag a release (see [Releases](#releases)), then run Discover by hand in the data repository.
 
 ## Running
 
@@ -79,6 +83,18 @@ dotnet run --project src/KassettenWechsler.Linkfire.fsproj -- resolve
 ```
 
 Or run a published binary with the same arguments. A single unknown argument prints `unknown command '<argument>'` followed by the usage line. No argument, or more than one, prints only the usage line. Both exit with code 1.
+
+### From a release
+
+Download `kassettenwechsler-linkfire-linux-x64.tar.gz` from a release of this repository, extract it, and run the command from the extracted directory, because the blacklist path is relative to it:
+
+```
+mkdir linkfire && tar -xzf kassettenwechsler-linkfire-linux-x64.tar.gz -C linkfire
+cd linkfire
+GITHUB_TOKEN=github_pat_... GITHUB_REPO=yourname/linkfire-data ./KassettenWechsler.Linkfire discover
+```
+
+The archive is a self-contained linux-x64 build, so no .NET install is needed. `VERSION` in the same directory names the release tag.
 
 ### Docker
 
@@ -115,7 +131,7 @@ Each run writes JSON log lines to stdout. Each line has an event name, a level a
 
 | Command | Exit code | Meaning |
 |---------|-----------|---------|
-| both | 0 | Changes committed, or nothing to change. |
+| both | 0 | Changes committed, or nothing to change. For `resolve` this includes a run that reached `LINKFIRE_MAX_RECORDS`. |
 | both | 1 | Failure before any change: bad configuration, invalid stored file, missing repository file, GitHub authentication or network error, base-SHA conflict, or an unexpected error. |
 | `discover` | 1 | Any failure. Discover is all-or-nothing: an invalid catalogue entry, a duplicate number or an empty catalogue aborts with no commit. |
 | `resolve` | 2 | Stopped on a failure after at least one record was resolved. The resolved records were committed. |
@@ -125,8 +141,9 @@ Useful events:
 
 | Event | Meaning |
 |-------|---------|
-| `run.start` / `run.end` | Start and end of a run, with the outcome and exit code. If closing the browser failed after the run finished, `run.end` is a warning with `dispose_exception` and `dispose_message`; the exit code still says what was committed. |
-| `resolve.queue` | Number of records queued for resolution. |
+| `run.start` / `run.end` | Start and end of a run. `run.start` has the `command` and the tool `version` (the release version, plus `+<commit>` when the build knew it); `run.end` has the outcome and exit code. If closing the browser failed after the run finished, `run.end` is a warning with `dispose_exception` and `dispose_message`; the exit code still says what was committed. |
+| `resolve.queue` | `count` of records this run will resolve, `deferred` (due records left for the next runs by the cap), `fresh` (Linkfire-sourced records left out because they were checked within the window), `recheck_days` and `max_records`. |
+| `browser.install` | `exit_code` of the Chromium install, run only when the first due record needs the browser. A run without it never touched Chromium. |
 | `config.error` | Configuration is invalid; the message lists the problems. |
 | `discover.crawl.ok` / `discover.crawl.fail` | Catalogue crawl result. `fail` carries `errors` (count) and `messages` naming the failing page. |
 | `discover.delete` | Numbers of the records `discover` removed (only when something was removed). |
@@ -162,7 +179,7 @@ Every line is one JSON object with these fields:
 The remaining fields depend on the event. Lists are comma-separated strings. Example lines from a `resolve` run:
 
 ```json
-{"ts":"2026-10-05T18:00:02Z","level":"info","event":"resolve.queue","count":12}
+{"ts":"2026-10-05T18:00:02Z","level":"info","event":"resolve.queue","count":12,"deferred":0,"fresh":19,"recheck_days":7,"max_records":30}
 {"ts":"2026-10-05T18:00:04Z","level":"info","event":"record.ok","number":241,"url":"https://linkfire.com/some-artist","fields":"spotify_url,deezer_url","elapsed_ms":2531}
 {"ts":"2026-10-05T18:00:05Z","level":"info","event":"resolve.progress","done":1,"total":12}
 {"ts":"2026-10-05T18:01:07Z","level":"warning","event":"record.fail","number":305,"url":"https://linkfire.com/some-artist","kind":"blocked","status":429,"detail":null,"elapsed_ms":61204}
@@ -195,41 +212,42 @@ Secrets are never logged: not the token, not `Authorization` headers, not GitHub
 - The first `discover` run after this change makes one YouTube fetch per catalogue playlist link, one after another. The first request of a run is not paced; each later one waits `LINKFIRE_PAUSE_MS` first.
 - The YouTube conversion reads the browse ID from the page. If YouTube changes the page, `resolve` and `discover` stop with `youtube_unresolved`. This is deliberate; it is not a warning. `resolve` still writes the records it resolved before the stop; `discover` writes nothing.
 - Discover has no retries. A transient catalogue error fails that week's run; the next week's run retries.
-- Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest-checked records.
+- Resolve has no retries either. A block stops the run, and the next hourly run continues from the oldest due record.
+- `resolve` resolves at most `LINKFIRE_MAX_RECORDS` records per run. The rest stay due, and the next runs take them, oldest first. A run that reaches the cap pushes what it resolved and exits 0.
+- `resolve` does not visit records checked within the last `LINKFIRE_RECHECK_DAYS` days. A record that fails keeps its `last_checked`, so it stays due and is tried again on the next run. `LINKFIRE_RECHECK_DAYS=0` restores visiting every record on every run.
 - If the Chromium process crashes in the middle of a `resolve` run, the whole process exits and nothing from that run is committed. This is accepted for the first version.
 
-## Scheduling
+## Releases
 
-The app runs once per invocation and does not schedule itself. This repository schedules it with GitHub Actions (below). Elsewhere, use systemd timers, cron or similar: a weekly job for `discover` and an hourly job for `resolve`.
+A pushed tag `v*` runs `.github/workflows/release.yml`: the unit tests, a self-contained linux-x64 publish, and a GitHub Release with one asset, `kassettenwechsler-linkfire-linux-x64.tar.gz`.
+
+```
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+- Tags must be `vMAJOR.MINOR.PATCH` with an optional `-suffix` of dot-separated identifiers (letters, digits and `-`), for example `v1.2.0` or `v1.3.0-rc.1`. Any other tag fails the workflow.
+- A tag without a suffix must point to a commit on `main`. Its release becomes Latest, unless the current Latest has a higher version: then it is published without becoming Latest, and the workflow shows a warning.
+- A tag with a suffix makes a pre-release. It never becomes Latest, but the data repository can pin it.
+- The release is created as a draft and published after the upload, so Latest never lacks the archive. To re-run a failed release, delete its draft first.
+- The archive has no top-level directory. Its root holds the executable `KassettenWechsler.Linkfire`, the Playwright driver `.playwright/`, `config/blacklist.txt` and `VERSION` (the tag). It is the working directory of a run.
+
+Versioning: bump MAJOR for a change to the data repository's contract (asset name, archive layout, executable name, environment variable names, exit codes or the stored JSON), MINOR for behaviour, and PATCH for fixes and blacklist changes.
+
+## Deployment
+
+The app runs once per invocation and does not schedule itself. The private data repository `AlbumShuffler/linkfire-data` runs both commands with GitHub Actions: `discover` on Fridays at 03:17 UTC, because new episodes usually come out on Fridays, and again at 09:17 UTC in case the first run was cancelled while it waited for a resolve run; `resolve` runs every hour at minute 42. Each run downloads a release of this repository, by default the Latest one, and writes with the data repository's own `GITHUB_TOKEN`. This repository holds no secret and has no scheduled workflow. The data repository's README describes the workflows, the version pinning and their settings.
+
+Elsewhere, use systemd timers, cron or similar: a weekly job for `discover` and an hourly job for `resolve`.
 
 `GITHUB_PATH` and `GITHUB_REF` are not used as setting names because the Actions runner sets both for its own use, and a workflow cannot override them.
-
-### GitHub Actions
-
-Two workflows run the commands: **Discover (tkkg.de)** (`.github/workflows/discover.yml`) runs `discover` on Fridays at 03:17 UTC, because new episodes usually come out on Fridays, and **Resolve (Linkfire)** (`.github/workflows/resolve.yml`) runs `resolve` every hour at minute 42. Both write to the private repository `AlbumShuffler/linkfire-data`, so the records are never public even though this repository is. A workflow's own token cannot write to another repository, so the workflow uses a fine-grained token stored in the repository secret `DATA_REPO_TOKEN`.
-
-One-time setup:
-
-1. Create the data repository with `data/records.json` containing `[]` (setup step 1). For this repository it is `AlbumShuffler/linkfire-data`.
-2. Create a fine-grained token as in setup step 2. Set **Resource owner** to the organisation that owns the data repository, select only the data repository, and give it **Contents: Read and write**. If the organisation requires approval for fine-grained tokens, an organisation owner approves it once.
-3. Store it as a repository secret of this repository: Settings → Secrets and variables → Actions → New repository secret, name `DATA_REPO_TOKEN`. Or run `gh secret set DATA_REPO_TOKEN --repo AlbumShuffler/linkfire` and paste the token when asked.
-
-Operation:
-
-- Actions → Discover (tkkg.de) or Resolve (Linkfire) → Run workflow starts that command by hand. Use it for the first `discover`.
-- Each workflow can be disabled on its own under Actions, for example `resolve` while Linkfire blocks requests.
-- Only one run executes at a time across both workflows (shared concurrency group). A run that starts while another is running waits for it, so `discover` and `resolve` never conflict on the data file.
-- Exit codes 0 and 2 mark the run as passed; exit 2 adds a warning that `resolve` stopped after a partial push. Exit 1 and 3 fail the run.
-- `resolve` installs Chromium and its system libraries in each run; the browser download is cached between runs.
-- When the token expires, every run fails with an authorization error. Create a new token and update the secret.
-- GitHub disables scheduled workflows in a public repository after 60 days without activity in it. The data commits go to the other repository and do not count. GitHub sends an email when this happens; re-enable the workflow under Actions.
-- The job logs of a public repository are public. They contain episode numbers, titles, Linkfire URLs and the names of the stored link fields, but not the stored provider links.
 
 ## Development
 
 ```
 dotnet test tests/KassettenWechsler.Linkfire.Tests.fsproj
 ```
+
+`.github/workflows/ci.yml` runs the same unit tests on every push to `main` and on every pull request, and builds the live integration tests without running them.
 
 ### Live integration tests
 

@@ -86,6 +86,11 @@ let ``log field names are pinned`` () =
               "Done", "done"
               "Total", "total"
               "Count", "count"
+              "Fresh", "fresh"
+              "RecheckDays", "recheck_days"
+              "MaxRecords", "max_records"
+              "Deferred", "deferred"
+              "Version", "version"
               "Commit", "commit"
               "Method", "method"
               "Path", "path"
@@ -113,6 +118,7 @@ let ``logged tag values are pinned`` () =
 [<Fact>]
 let ``environment variable names are pinned`` () =
     [ Config.Env.GitHubToken; Config.Env.GitHubRepo; Config.Env.DataPath; Config.Env.DataBranch
-      Config.Env.LogLevel; Config.Env.LinkfirePauseMs; Config.Env.BlacklistPath ]
+      Config.Env.LogLevel; Config.Env.LinkfirePauseMs; Config.Env.BlacklistPath; Config.Env.RecheckDays
+      Config.Env.MaxRecords ]
     |> should equal [ "GITHUB_TOKEN"; "GITHUB_REPO"; "LINKFIRE_DATA_PATH"; "LINKFIRE_DATA_BRANCH"; "LOG_LEVEL"; "LINKFIRE_PAUSE_MS"
-                      "LINKFIRE_BLACKLIST_PATH" ]
+                      "LINKFIRE_BLACKLIST_PATH"; "LINKFIRE_RECHECK_DAYS"; "LINKFIRE_MAX_RECORDS" ]

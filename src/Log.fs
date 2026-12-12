@@ -209,6 +209,21 @@ module Field =
     let Count = "count"
 
     [<Literal>]
+    let Fresh = "fresh"
+
+    [<Literal>]
+    let RecheckDays = "recheck_days"
+
+    [<Literal>]
+    let MaxRecords = "max_records"
+
+    [<Literal>]
+    let Deferred = "deferred"
+
+    [<Literal>]
+    let Version = "version"
+
+    [<Literal>]
     let Commit = "commit"
 
     [<Literal>]

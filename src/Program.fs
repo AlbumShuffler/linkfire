@@ -2,6 +2,7 @@ module Program
 
 open System
 open System.IO
+open System.Reflection
 open System.Net.Http
 open System.Threading.Tasks
 open KassettenWechsler.Linkfire
@@ -42,6 +43,17 @@ let parseArgs (argv: string array) : Result<Command, string list> =
     | _ -> Error [ Command.usage ]
 
 let private clock : Clock = { UtcNow = fun () -> DateTimeOffset.UtcNow }
+
+/// The informational version of this build, as set by `-p:Version` in the release workflow. The SDK appends `+<commit>`
+/// when it knows the commit; it is kept, because it names the exact build.
+let version : string =
+    match typeof<Command>.Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+    | null -> "unknown"
+    | attribute when String.IsNullOrWhiteSpace attribute.InformationalVersion -> "unknown"
+    | attribute -> attribute.InformationalVersion
+
+let logRunStart (logger: Logger) (command: Command) : unit =
+    logger.Emit Info Log.Event.RunStart [ Log.Field.Command, S (Command.name command); Log.Field.Version, S version ]
 
 let private lookupEnv (name: string) : string option =
     match Environment.GetEnvironmentVariable name with
@@ -132,14 +144,14 @@ let private usingAsync (resource: #IAsyncDisposable) (body: unit -> Task<'a>) : 
 
 /// Generic over the session so tests can pass one whose disposal fails; the program passes a LinkfireBrowser.Session.
 let runResolve<'session when 'session :> IAsyncDisposable>
-    (openSession: unit -> 'session) (resolverOf: 'session -> LinkfireResolver)
+    (openSession: unit -> 'session) (resolverOf: 'session -> LinkfireResolver) (settings: Pipelines.Resolve.Settings)
     (store: GitHubStore) (youtube: YouTubeMusicLookup) (logger: Logger) : Task<Result<RunOutcome * exn option, Fatal>> =
     task {
         let session = openSession ()
         return!
             usingAsync session (fun () ->
                 let ports : ResolvePorts = { Store = store; Resolver = resolverOf session; YouTube = youtube; Clock = clock; Log = logger }
-                Pipelines.Resolve.run ports)
+                Pipelines.Resolve.run settings ports)
     }
 
 let private runCommand (command: Command) (config: Config.AppConfig) (logger: Logger) () : Task<Result<RunOutcome * exn option, Fatal>> =
@@ -154,7 +166,9 @@ let private runCommand (command: Command) (config: Config.AppConfig) (logger: Lo
         | Command.Discover ->
             let! outcome = runDiscover config.BlacklistPath store youtube logger
             return Ok (outcome, None)
-        | Command.Resolve -> return! runResolve (fun () -> Adapters.LinkfireBrowser.create pacer logger) _.Resolver store youtube logger
+        | Command.Resolve ->
+            let settings : Pipelines.Resolve.Settings = { RecheckDays = config.RecheckDays; MaxRecords = config.MaxRecords }
+            return! runResolve (fun () -> Adapters.LinkfireBrowser.create pacer logger) _.Resolver settings store youtube logger
     }
 
 let private run (command: Command) : Task<int> =
@@ -166,7 +180,7 @@ let private run (command: Command) : Task<int> =
             return 1
         | Ok config ->
             let logger = Adapters.ConsoleLogger.create config.LogLevel
-            logger.Emit Info Log.Event.RunStart [ Log.Field.Command, S (Command.name command) ]
+            logRunStart logger command
             return! guarded logger (runCommand command config logger)
     }
 

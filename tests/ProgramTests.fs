@@ -66,7 +66,7 @@ let private emptyStore : GitHubStore =
 
 let private runGuardedResolve (store: GitHubStore) (openSession: unit -> FakeSession) : int * LogEntry list =
     let logger, events = collectingLogger ()
-    let code = (guarded logger (fun () -> runResolve openSession (fun _ -> noResolver) store noYouTube logger)).Result
+    let code = (guarded logger (fun () -> runResolve openSession (fun _ -> noResolver) { RecheckDays = 7; MaxRecords = 30 } store noYouTube logger)).Result
     code, events () |> List.filter (fun e -> e.Event = Log.Event.RunEnd || e.Event = Log.Event.RunFatal)
 
 let private fatal (ex: exn) : LogEntry =
@@ -81,6 +81,20 @@ let private failingDisposals (failure: exn) : (unit -> ValueTask) list =
         } :> Task)
     let throwsNow () : ValueTask = raise failure
     [ faultedNow; faultedLater; throwsNow ]
+
+[<Fact>]
+let ``run.start carries the command and a non-empty version`` () =
+    let logger, events = collectingLogger ()
+
+    logRunStart logger Command.Resolve
+
+    let start = events () |> List.exactlyOne
+    start.Event |> should equal Log.Event.RunStart
+    start.Fields |> List.contains (Log.Field.Command, S "resolve") |> should equal true
+    match start.Fields |> List.tryFind (fun (name, _) -> name = Log.Field.Version) with
+    | Some (_, S text) -> String.IsNullOrWhiteSpace text |> should equal false
+    | other -> failwith $"expected a version string, got %A{other}"
+    version |> should not' (equal "unknown")
 
 [<Fact>]
 let ``a normal run disposes the session and logs run.end with the outcome's exit code`` () =

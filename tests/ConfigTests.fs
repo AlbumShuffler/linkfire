@@ -31,6 +31,8 @@ let ``defaults are applied`` () =
     config.LogLevel |> should equal Info
     config.LinkfirePauseMs |> should equal 60000
     config.BlacklistPath |> should equal "config/blacklist.txt"
+    config.RecheckDays |> should equal 7
+    config.MaxRecords |> should equal 30
 
 [<Fact>]
 let ``blacklist path is read from LINKFIRE_BLACKLIST_PATH`` () =
@@ -76,6 +78,44 @@ let ``log level accepts info and debug only`` () =
 let ``pause must be a non-negative integer`` () =
     load (env (valid @ [ "LINKFIRE_PAUSE_MS", "soon" ])) |> errorsOf |> should haveLength 1
     load (env (valid @ [ "LINKFIRE_PAUSE_MS", "-1" ])) |> errorsOf |> should haveLength 1
+
+let private recheckDaysOf (text: string) : Result<AppConfig, string list> = load (env (valid @ [ "LINKFIRE_RECHECK_DAYS", text ]))
+
+[<Fact>]
+let ``recheck days accepts whole days from 0 to 365, trimmed, and an empty value means the default`` () =
+    recheckDaysOf "0" |> expectOk |> _.RecheckDays |> should equal 0
+    recheckDaysOf "365" |> expectOk |> _.RecheckDays |> should equal 365
+    recheckDaysOf " 3 " |> expectOk |> _.RecheckDays |> should equal 3
+    recheckDaysOf "" |> expectOk |> _.RecheckDays |> should equal 7
+
+[<Fact>]
+let ``recheck days outside the range or not plain digits is one error`` () =
+    for text in [ "366"; "-1"; "+7"; "7.5"; "seven" ] do
+        recheckDaysOf text |> errorsOf |> should equal [ "LINKFIRE_RECHECK_DAYS must be an integer from 0 to 365" ]
+
+let private maxRecordsOf (text: string) : Result<AppConfig, string list> = load (env (valid @ [ "LINKFIRE_MAX_RECORDS", text ]))
+
+[<Fact>]
+let ``max records accepts whole numbers from 1 to 500, trimmed, and an empty value means the default`` () =
+    maxRecordsOf "1" |> expectOk |> _.MaxRecords |> should equal 1
+    maxRecordsOf "500" |> expectOk |> _.MaxRecords |> should equal 500
+    maxRecordsOf " 12 " |> expectOk |> _.MaxRecords |> should equal 12
+    maxRecordsOf "" |> expectOk |> _.MaxRecords |> should equal 30
+
+[<Fact>]
+let ``max records outside the range or not plain digits is one error`` () =
+    for text in [ "0"; "501"; "-1"; "+5"; "5.5"; "many" ] do
+        maxRecordsOf text |> errorsOf |> should equal [ "LINKFIRE_MAX_RECORDS must be an integer from 1 to 500" ]
+
+[<Fact>]
+let ``a bad max records is reported together with the other errors`` () =
+    load (env (valid @ [ "LINKFIRE_MAX_RECORDS", "0"; "LINKFIRE_RECHECK_DAYS", "seven"; "LINKFIRE_PAUSE_MS", "soon" ]))
+    |> errorsOf
+    |> should haveLength 3
+
+[<Fact>]
+let ``a bad recheck days and a bad pause are both reported`` () =
+    load (env (valid @ [ "LINKFIRE_RECHECK_DAYS", "seven"; "LINKFIRE_PAUSE_MS", "soon" ])) |> errorsOf |> should haveLength 2
 
 [<Fact>]
 let ``the token is redacted when printed`` () =

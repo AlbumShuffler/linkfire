@@ -1,0 +1,28 @@
+# Unit tests on every push to main and every pull request. The live tests in integration_tests are built so they keep
+# compiling, but never run here.
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test tests/KassettenWechsler.Linkfire.Tests.fsproj
+
+      - name: Build the live tests
+        run: dotnet build integration_tests/KassettenWechsler.Linkfire.Integration.Tests.fsproj
