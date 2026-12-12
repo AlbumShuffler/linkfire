@@ -20,8 +20,8 @@ let ``the saved album page yields the single browse id of the album`` () =
     Expect.equal (Ok "MPREb_la82gzBUhXv") (browseIdOf albumListId (fixture ()))
 
 [<Fact>]
-let ``a page for another album is rejected`` () =
-    browseIdOf "OLAK5uy_other" (fixture ()) |> Result.isError |> should equal true
+let ``the real page requested under an older list id is accepted as a re-listed album (ADR-72)`` () =
+    browseIdOf "OLAK5uy_other" (fixture ()) |> should equal (browseIdOf albumListId (fixture ()))
 
 [<Fact>]
 let ``a page without any browse id is an error`` () =
@@ -45,8 +45,22 @@ let ``a page without a canonical link is an error`` () =
     Expect.equal (Error "no canonical link on the page") (browseIdOf albumListId "<html><body>MPREb_aaa111</body></html>")
 
 [<Fact>]
-let ``a page with a different canonical link is an error`` () =
-    Expect.equal (Error "canonical link is not the requested album") (browseIdOf albumListId (pageWith "OLAK5uy_other" "MPREb_aaa111"))
+let ``a re-listed album whose canonical link names another album playlist yields its single browse ID`` () =
+    Expect.equal (Ok "MPREb_aaa111") (browseIdOf albumListId (pageWith "OLAK5uy_relisted" "MPREb_aaa111"))
+
+[<Fact>]
+let ``a re-listed album with two browse IDs is still an error`` () =
+    Expect.equal (Error "more than one browse ID on the page") (browseIdOf albumListId (pageWith "OLAK5uy_relisted" "MPREb_aaa111 MPREb_bbb222"))
+
+[<Fact>]
+let ``a canonical link that is not an album playlist is an error`` () =
+    let html (href: string) = $"""<html><head><link rel="canonical" href="{href}"></head><body>MPREb_aaa111</body></html>"""
+    for href in [ "https://music.youtube.com/playlist?list=PLsomething"
+                  "https://music.youtube.com/playlist?list="
+                  "https://music.youtube.com/"
+                  "https://www.youtube.com/playlist?list=OLAK5uy_relisted"
+                  "https://music.youtube.com/playlist?list=OLAK5uy_relisted&feature=share" ] do
+        Expect.equal (Error "canonical link is not an album playlist") (browseIdOf albumListId (html href))
 
 [<Fact>]
 let ``two canonical links are an error`` () =

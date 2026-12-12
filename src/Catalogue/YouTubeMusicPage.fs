@@ -43,8 +43,15 @@ let private isWholeToken (html: string) (index: int) (length: int) : bool =
     let rightOk = match runeAt html (index + length) with Some rune -> not (isIdentifierRune rune) | None -> true
     leftOk && rightOk
 
+/// True when href is the playlist URL of some album list id (OLAK5uy_...). YouTube serves a re-listed album under its
+/// old list id but names the new one as canonical (ADR-72).
+let private isAlbumPlaylistUrl (href: string) : bool =
+    let prefix = Core.YouTubeMusic.playlistUrl ""
+    href.StartsWith(prefix, StringComparison.Ordinal) && Core.YouTubeMusic.isAlbumListId (href.Substring prefix.Length)
+
 /// Finds the browse ID of an album in a fetched playlist page. Pure: no HTTP, no exceptions.
-/// Rule 1: exactly one canonical link, and its href is the playlist URL of albumListId.
+/// Rule 1: exactly one canonical link, and its href is the playlist URL of albumListId or, for a re-listed album, of
+/// another album list id (ADR-72).
 /// Rule 2: exactly one distinct MPREb_ token in the raw HTML (plain or escaped JSON both match). Zero or several is an error.
 /// Guarantee: the page names the requested album and carries one browse token. Rule 2 cannot tell the album's own token
 /// from a single foreign one on the same page; the fixture's token sits in the album's own browseEndpoint, but nothing
@@ -52,7 +59,7 @@ let private isWholeToken (html: string) (index: int) (length: int) : bool =
 let browseIdOf (albumListId: string) (html: string) : Result<string, string> =
     let expected = Core.YouTubeMusic.playlistUrl albumListId
     match canonicalHrefs html with
-    | [ href ] when href = expected ->
+    | [ href ] when href = expected || isAlbumPlaylistUrl href ->
         let tokens =
             browseIdPattern.Matches html
             |> Seq.filter (fun m -> isWholeToken html m.Index m.Length)
@@ -63,6 +70,6 @@ let browseIdOf (albumListId: string) (html: string) : Result<string, string> =
         | [ token ] -> Ok token
         | [] -> Error "no browse ID on the page"
         | _ -> Error "more than one browse ID on the page"
-    | [ _ ] -> Error "canonical link is not the requested album"
+    | [ _ ] -> Error "canonical link is not an album playlist"
     | [] -> Error "no canonical link on the page"
     | _ -> Error "more than one canonical link on the page"

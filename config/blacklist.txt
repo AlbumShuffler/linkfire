@@ -17,7 +17,3 @@ Schreckliche Weihnacht überall (Adventskalender)
 Das Geheimnis um TKKG (Neuaufnahme)
 # advent calendar, listed as 208
 Adventskalender: Ein fast perfektes Weihnachtsmenü
-
-# Regular episodes that cannot be resolved:
-# 218: Linkfire links a YouTube Music playlist whose page names a different playlist as canonical, which stops resolve
-Schutzgeld für Dämonen
