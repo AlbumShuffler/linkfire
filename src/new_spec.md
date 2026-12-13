@@ -146,10 +146,11 @@ If no record is due, the run ends after step 2 without a commit and without star
 
 Failure categories are defined in §6. The rules are:
 
-- A block/timeout/5xx/4xx stops the whole run; no further records are processed.
-- `last_checked` is updated only for records successfully resolved in this run.
+- A block/timeout/5xx/4xx stops the whole run; no further records are processed. Exception: a Linkfire page that answers 404 or 410 is gone, which is a problem of that album only (next point).
+- A record whose Linkfire page is gone (HTTP 404 or 410 from the Linkfire host itself; the same status from another host after a redirect may be a block page and stops the run as a client error) is not resolved and the run continues. Its provider links stay unchanged, but its `last_checked` is set to now, so it is tried again after the re-check window (§4.4) instead of at the head of every run. A warning is logged, and it counts toward the per-run cap (§4.5).
+- `last_checked` is updated only for records successfully resolved in this run, and for records whose Linkfire page is gone.
 - A field that extracts to `null` but already holds a non-null value keeps the existing value (null-preservation guard) — a record retained this way still counts as resolved and gets its `last_checked` bumped.
-- If the run stops after at least one success → push the partial results. If the very first record fails → push nothing.
+- If the run stops after at least one success or gone page → push the partial results. If the very first record fails → push nothing.
 - Records are written back preserving the full set's original order; only matched records' fields change.
 
 ### 4.3 Concurrency with Discovery
@@ -205,12 +206,12 @@ Resolution failures are classified as follows. Each failure stops the run.
 | **Block** | HTTP 403, 429 or 401 | Stop the entire run. |
 | **Timeout** | Navigation or load exceeds the configured timeout. Other navigation or wait failures are also reported as this category for v1. | Stop the entire run. |
 | **Server error** | HTTP 5xx | Stop the entire run. |
-| **Client error** | Other 4xx, such as 404 | Stop the entire run; log the record and URL. |
+| **Client error** | Other 4xx, such as 400. Not 404 or 410: a gone Linkfire page is not a failure (§4.2) | Stop the entire run; log the record and URL. |
 | **Extraction error** | A Linkfire page yields no provider links | Stop the entire run. |
 
 The same categories apply to a YouTube Music request (block, timeout, server error, client error, and any other unexpected HTTP status): they stop the run too.
 
-A problem with one album's YouTube Music page is not a failure and never stops a run (in `resolve` or `discover`): the playlist page does not exist (404), or it does not name a single browse ID for an album playlist (for example a canonical link `undefined`), or it is too large. The record is kept or resolved without a new YouTube Music link, a warning is logged, and the run continues. A stored `youtube_music_url` and `youtube_list_id` for an older list id are cleared; on a 404 any stored link is cleared; on an unreadable page a stored link without a list id is kept. A redirect to a page outside YouTube Music (for example a consent page) is a block and stops the run. This holds however many albums are affected in one run.
+A problem with one album's YouTube Music page is not a failure and never stops a run (in `resolve` or `discover`): the playlist page does not exist (404 or 410), or it does not name a single browse ID for an album playlist (for example a canonical link `undefined`), or it is too large. The record is kept or resolved without a new YouTube Music link, a warning is logged, and the run continues. A stored `youtube_music_url` and `youtube_list_id` for an older list id are cleared; on a 404 or 410 any stored link is cleared; on an unreadable page a stored link without a list id is kept. A redirect to a page outside YouTube Music (for example a consent page) is a block and stops the run. This holds however many albums are affected in one run.
 
 Infrastructure failures stop the process with exit code 1 and no repository change: invalid configuration, invalid stored file (§2.2), a missing repository file, authentication or network errors against GitHub, a base-SHA conflict on write, and a browser that cannot be started.
 
@@ -222,7 +223,7 @@ Exit codes:
 | `discover` | 1 | Any failure (§3.2, infrastructure). |
 | `resolve` | 0 | Pushed (all due records, or the first M of them, §4.5), or no record due (§4.4). |
 | `resolve` | 1 | Infrastructure failure, or a browser that fails after the run has started (the process ends; no partial push in v1). |
-| `resolve` | 2 | Stopped on a failure after at least one success; partial results pushed. |
+| `resolve` | 2 | Stopped on a failure after at least one success or gone page; partial results pushed. |
 | `resolve` | 3 | Stopped on the first record; nothing pushed. |
 
 ## 7. Resolved questions

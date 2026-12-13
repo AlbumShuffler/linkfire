@@ -49,7 +49,7 @@ let private finalHost (request: HttpRequestMessage) (response: HttpResponseMessa
 
 /// One GET, no cookies (the client is built without a cookie container), redirects followed by the handler.
 /// Returns the port result and the HTTP status when a response arrived. The body is parsed here and never logged.
-/// A 2xx or 404 from another host (a consent or "sorry" page after a redirect) is a soft block and stops the run;
+/// A 2xx, 404 or 410 from another host (a consent or "sorry" page after a redirect) is a soft block and stops the run;
 /// it says nothing about the album.
 let private fetch (client: HttpClient) (listId: string) : Task<Result<BrowseLookup, ResolveError> * int option> =
     task {
@@ -59,7 +59,7 @@ let private fetch (client: HttpClient) (listId: string) : Task<Result<BrowseLook
             use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
             let status = int response.StatusCode
             let host = finalHost request response
-            let answersForAlbum = response.IsSuccessStatusCode || status = 404
+            let answersForAlbum = response.IsSuccessStatusCode || Outcome.isGoneStatus status
             let! result =
                 task {
                     if answersForAlbum && not (String.Equals(host, Core.YouTubeMusic.Host, StringComparison.OrdinalIgnoreCase)) then
@@ -68,7 +68,7 @@ let private fetch (client: HttpClient) (listId: string) : Task<Result<BrowseLook
                         match! readBounded response.Content with
                         | Some html -> return Ok (parseBody listId html)
                         | None -> return Ok (UnreadablePage $"response larger than %i{maxBodyBytes} bytes")
-                    elif status = 404 then return Ok PlaylistNotFound
+                    elif Outcome.isGoneStatus status then return Ok PlaylistNotFound
                     else
                         match Outcome.statusError status with
                         | Some error -> return Error error

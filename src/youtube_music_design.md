@@ -164,8 +164,8 @@ Port `YouTubeMusicLookup.BrowseIdOf : number -> albumListId -> Task<Result<Brows
 |-----------|--------|-----|
 | 200, `browseIdOf` returns `Ok id` | `Ok (BrowseId id)` | continue |
 | 200, `browseIdOf` returns `Error` (no browse ID, several, canonical missing or not an album playlist), or body larger than 5 MB | `Ok (UnreadablePage detail)` | continue; field null; `record.youtube_unresolved` (warning, `reason = unreadable_page`, `detail`) (ADR-73) |
-| 404 | `Ok PlaylistNotFound` | continue; field null; `record.youtube_unresolved` (warning, `reason = not_found`), however many in a row (ADR-73) |
-| 2xx or 404 answered by another host after a redirect (consent or "sorry" page) | `Error (YouTubeUnresolved "redirected to <host>")` | stop (soft block) |
+| 404 or 410 (410 since ADR-74) | `Ok PlaylistNotFound` | continue; field null; `record.youtube_unresolved` (warning, `reason = not_found`), however many in a row (ADR-73) |
+| 2xx, 404 or 410 answered by another host after a redirect (consent or "sorry" page) | `Error (YouTubeUnresolved "redirected to <host>")` | stop (soft block) |
 | other unexpected status (for example an unfollowed 3xx) | `Error (YouTubeUnresolved detail)` | stop |
 | 401, 403, 429 | `Error (Blocked status)` | stop (ADR-04, §6 Block) |
 | 5xx | `Error (ServerError status)` | stop |

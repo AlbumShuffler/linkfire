@@ -106,8 +106,8 @@ let private replyFrom (finalUrl: string) (status: HttpStatusCode) (body: string)
             new HttpResponseMessage(status, Content = new StringContent(body), RequestMessage = new HttpRequestMessage(HttpMethod.Get, finalUrl)))
 
 [<Fact>]
-let ``a 200 or 404 from another host after a redirect is a soft block that stops the run, not an unreadable page`` () =
-    for status in [ HttpStatusCode.OK; HttpStatusCode.NotFound ] do
+let ``a 200, 404 or 410 from another host after a redirect is a soft block that stops the run, not an unreadable page`` () =
+    for status in [ HttpStatusCode.OK; HttpStatusCode.NotFound; HttpStatusCode.Gone ] do
         match browse (replyFrom "https://consent.youtube.com/m?continue=x" status (fixture ())) |> fst with
         | Error (YouTubeUnresolved detail) -> detail |> should equal "redirected to consent.youtube.com"
         | other -> failwith $"expected YouTubeUnresolved, got %A{other}"
@@ -131,6 +131,10 @@ let ``an unexpected status is still an error that stops the run`` () =
 [<Fact>]
 let ``404 is not found and leaves the field null without stopping`` () =
     Expect.equal (Ok PlaylistNotFound) (browse (reply HttpStatusCode.NotFound "") |> fst)
+
+[<Fact>]
+let ``410 is gone like a 404`` () =
+    Expect.equal (Ok PlaylistNotFound) (browse (reply HttpStatusCode.Gone "") |> fst)
 
 [<Fact>]
 let ``401, 403 and 429 are blocked`` () =

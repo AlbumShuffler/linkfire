@@ -22,13 +22,26 @@ let private stageName (stage: LoadStage) : string =
     | WaitForSelector -> "wait for selector"
     | ReadContent -> "read content"
 
-let private extractLinks (html: string) : Result<ProviderLinks, ResolveError> =
+let private extractLinks (html: string) : Result<LinkfirePage, ResolveError> =
     if Catalogue.LinkfireExtraction.serviceCount html = 0 then
         Error (Extraction "no services rendered")
     else
         let links = Core.Providers.classify (Catalogue.LinkfireExtraction.providerUrls html)
         if Core.Providers.isEmpty links then Error (Extraction "no usable provider links")
-        else Ok links
+        else Ok (PageLinks links)
+
+let private sameHost (requestedUrl: string) (finalUrl: string) : bool =
+    match Uri.TryCreate(requestedUrl, UriKind.Absolute), Uri.TryCreate(finalUrl, UriKind.Absolute) with
+    | (true, requested), (true, final) -> String.Equals(requested.Host, final.Host, StringComparison.OrdinalIgnoreCase)
+    | _ -> false
+
+/// What the navigation status decides: Some ends the page load, None means the page is to be read. A 404 or 410 from the
+/// requested host is a gone page (ADR-74). From another host, after a redirect, it may be a block or WAF page, so it
+/// stays a ClientError and stops the run. Every other error status stops the run.
+let statusOutcome (requestedUrl: string) (finalUrl: string) (status: int) : Result<LinkfirePage, ResolveError> option =
+    if Outcome.isGoneStatus status then
+        if sameHost requestedUrl finalUrl then Some (Ok (PageGone status)) else Some (Error (ClientError status))
+    else Outcome.statusError status |> Option.map Error
 
 /// Category stays Timeout for every browser failure during a page load (ADR-35). The detail names the stage and
 /// the real exception type and message, so a Playwright timeout reads differently from a DNS or connection failure.
@@ -70,7 +83,7 @@ type Session(pacer: Pacer, logger: Logger, install: unit -> int) =
         }
 
     /// Returns the outcome and the HTTP status when the response arrived.
-    member private _.Navigate(current: IBrowser, url: string) : Task<Result<ProviderLinks, ResolveError> * int option> =
+    member private _.Navigate(current: IBrowser, url: string) : Task<Result<LinkfirePage, ResolveError> * int option> =
         task {
             try
                 use! context = current.NewContextAsync()
@@ -79,9 +92,9 @@ type Session(pacer: Pacer, logger: Logger, install: unit -> int) =
                 match navigated with
                 | Error error -> return (Error error, None)
                 | Ok response ->
-                    let status = if isNull response then 200 else response.Status
-                    match Outcome.statusError status with
-                    | Some error -> return (Error error, Some status)
+                    let status, finalUrl = if isNull response then 200, url else response.Status, response.Url
+                    match statusOutcome url finalUrl status with
+                    | Some outcome -> return (outcome, Some status)
                     | None ->
                         let! waited = attempt WaitForSelector (fun () -> page.WaitForSelectorAsync(Catalogue.LinkfireExtraction.serviceSelector, PageWaitForSelectorOptions(Timeout = timeoutMs)))
                         match waited with
@@ -94,7 +107,7 @@ type Session(pacer: Pacer, logger: Logger, install: unit -> int) =
             with ex -> return (Error (BrowserUnavailable ex.Message), None)
         }
 
-    member private this.ResolveAsync(number: int, url: string) : Task<Result<ProviderLinks, ResolveError>> =
+    member private this.ResolveAsync(number: int, url: string) : Task<Result<LinkfirePage, ResolveError>> =
         task {
             match! this.EnsureBrowser() with
             | Error message -> return Error (BrowserUnavailable message)

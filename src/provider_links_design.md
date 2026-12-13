@@ -219,7 +219,7 @@ Steps 2 and 3 are mechanical but touch many tests; review them only for "no logi
 - **Stored JSON:** keys, key order, explicit nulls, indentation and line endings, timestamp format. The output is byte-identical (existing codec tests plus G1).
 - **Logs:** event names, field names, and the values of `fields` and `kept`. The table order equals today's hand-written order: spotify, apple, amazon, deezer, youtube.
 - **Messages:** same text and same order per record, with one exception. `candidate N: youtube_list_id is set without youtube_music_url` is removed. It cannot occur today, because `derive` never yields a list id without a URL, and after step 2 such a candidate cannot be built. The codec keeps `record N: youtube_list_id is set without youtube_music_url`.
-- **Behaviour:** merge cases (§9 of the architecture), null-preservation (the YouTube pair is kept as one, ADR-55), reuse and 404 rules (ADR-48, ADR-55), classification preference (ADR-56), exit codes. `LinkfireResolver.Resolve` still returns `ProviderLinks`.
+- **Behaviour:** merge cases (§9 of the architecture), null-preservation (the YouTube pair is kept as one, ADR-55), reuse and 404 rules (ADR-48, ADR-55), classification preference (ADR-56), exit codes. `LinkfireResolver.Resolve` still returns `ProviderLinks` (since ADR-74 it returns `LinkfirePage`: `PageLinks` with the `ProviderLinks`, or `PageGone`).
 
 ## 11. Adding a provider after this change
 

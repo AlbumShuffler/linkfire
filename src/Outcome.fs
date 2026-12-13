@@ -47,7 +47,11 @@ let storeErrorText (error: StoreError) : string =
     | Network detail -> $"GitHub request failed: %s{detail}"
     | Malformed detail -> $"records file is malformed: %s{detail}"
 
-/// The error for an HTTP error status (400 and up); None below 400. Shared by the Linkfire and YouTube Music adapters.
+/// 404 and 410: the page is gone. A per-album outcome in both adapters, never a stop (ADR-73, ADR-74).
+let isGoneStatus (status: int) : bool = status = 404 || status = 410
+
+/// The error for an HTTP error status (400 and up); None below 400. Shared by the Linkfire and YouTube Music adapters,
+/// which check isGoneStatus first.
 let statusError (status: int) : ResolveError option =
     if status = 401 || status = 403 || status = 429 then Some (Blocked status)
     elif status >= 500 then Some (ServerError status)

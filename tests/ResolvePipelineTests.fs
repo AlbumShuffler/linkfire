@@ -35,13 +35,17 @@ let private spotifyLinks (number: int) : ProviderLinks =
       ProviderLinks.DeezerUrl = None; ProviderLinks.YouTube = None }
 
 /// Resolver fake: answers from a table keyed by URL, records every call, and fails loudly for unknown URLs.
-let private resolverOf (answers: IDictionary<string, Result<ProviderLinks, ResolveError>>) : LinkfireResolver * ResizeArray<string> =
+let private resolverOfPages (answers: IDictionary<string, Result<LinkfirePage, ResolveError>>) : LinkfireResolver * ResizeArray<string> =
     let calls = ResizeArray<string>()
     let resolver : LinkfireResolver =
         { Resolve = fun _ url ->
             calls.Add url
             Task.FromResult(answers.[url]) }
     resolver, calls
+
+/// The same for pages that render links: every Ok is a PageLinks.
+let private resolverOf (answers: IDictionary<string, Result<ProviderLinks, ResolveError>>) : LinkfireResolver * ResizeArray<string> =
+    resolverOfPages (dict [ for KeyValue (url, answer) in answers -> url, Result.map PageLinks answer ])
 
 let private snapshot (records: Record list) : Snapshot = { Records = records; BaseSha = "base-1" }
 
@@ -279,6 +283,89 @@ let ``with a 7-day window only due records are resolved and the others are writt
     |> _.Fields
     |> should equal
         [ Log.Field.Count, I 2; Log.Field.Deferred, I 0; Log.Field.Fresh, I 1; Log.Field.RecheckDays, I 7; Log.Field.MaxRecords, I uncapped ]
+
+// Gone Linkfire pages (ADR-74).
+
+let private gonePage (status: int) : Result<LinkfirePage, ResolveError> = Ok (PageGone status)
+let private linksPage (number: int) : Result<LinkfirePage, ResolveError> = Ok (PageLinks (spotifyLinks number))
+
+[<Fact>]
+let ``a gone linkfire page on the second of three records resolves the others and only bumps the gone record`` () =
+    let gone = { linkRecord 242 (daysAgo 9.0) (Some "https://open.spotify.com/album/kept") with Links.YouTube = Some { Url = "https://music.youtube.com/browse/MPREb_kept"; ListId = Some "OLAK5uy_kept" } }
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; gone; linkRecord 243 None None ])) (okWrite "commit-g1")
+    let resolver, calls = resolverOfPages (dict [ urlOf 241, linksPage 241; urlOf 242, gonePage 404; urlOf 243, linksPage 243 ])
+
+    let outcome, events = run 7 store resolver
+
+    outcome |> should equal (Pushed "commit-g1")
+    exitCode outcome |> should equal 0
+    calls |> List.ofSeq |> should equal [ urlOf 241; urlOf 243; urlOf 242 ]
+    let write = store.Writes () |> List.exactlyOne
+    write.Message |> should equal "resolution: 2 resolved, 0 retained, 1 gone"
+    write.Records |> List.map _.Number |> should equal [ 241; 242; 243 ]
+    write.Records.[1] |> should equal { gone with LastChecked = Some now }
+    write.Records.[0].Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/241")
+    write.Records.[2].Links.SpotifyUrl |> should equal (Some "https://open.spotify.com/album/243")
+    events ()
+    |> List.filter (fun e -> e.Event = Log.Event.RecordLinkfireGone)
+    |> should equal
+        [ { Lvl = Warning
+            Event = Log.Event.RecordLinkfireGone
+            Fields = [ Log.Field.Number, I 242; Log.Field.Url, S (urlOf 242); Log.Field.Status, I 404; Log.Field.ElapsedMs, I 0 ] } ]
+    events () |> List.exists (fun e -> e.Event = Log.Event.RecordFail || e.Event = Log.Event.RunStop) |> should equal false
+
+[<Fact>]
+let ``a gone page on the only due record pushes the last_checked bump and ends normally, for 404 and 410`` () =
+    for status in [ 404; 410 ] do
+        let record = linkRecord 241 None (Some "https://open.spotify.com/album/kept")
+        let store = fakeStore (Ok (snapshot [ record; directRecord 100 ])) (okWrite "commit-g2")
+        let resolver, _ = resolverOfPages (dict [ urlOf 241, gonePage status ])
+
+        let outcome, events = run 7 store resolver
+
+        outcome |> should equal (Pushed "commit-g2")
+        exitCode outcome |> should equal 0
+        let write = store.Writes () |> List.exactlyOne
+        write.Message |> should equal "resolution: 0 resolved, 0 retained, 1 gone"
+        write.Records |> should equal [ { record with LastChecked = Some now }; directRecord 100 ]
+        events () |> List.exists (fun e -> e.Event = Log.Event.RecordLinkfireGone && List.contains (Log.Field.Status, I status) e.Fields) |> should equal true
+
+[<Fact>]
+let ``a gone page counts toward the cap`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None; linkRecord 243 None None ])) (okWrite "commit-g3")
+    let resolver, calls = resolverOfPages (dict [ urlOf 241, gonePage 410; urlOf 242, linksPage 242 ])
+
+    let outcome, events = runWith (settings 7 2) store resolver
+
+    outcome |> should equal (Pushed "commit-g3")
+    calls |> List.ofSeq |> should equal [ urlOf 241; urlOf 242 ]
+    (store.Writes () |> List.exactlyOne).Message |> should equal "resolution: 1 resolved, 0 retained, 1 gone"
+    events () |> List.exists (fun e -> e.Event = Log.Event.ResolveQueue && List.contains (Log.Field.Deferred, I 1) e.Fields) |> should equal true
+
+[<Fact>]
+let ``a stop after a gone page still pushes the bump and exits 2`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "commit-g4")
+    let resolver, _ = resolverOfPages (dict [ urlOf 241, gonePage 404; urlOf 242, Error (Blocked 429) ])
+
+    let outcome, _ = run 7 store resolver
+
+    outcome |> should equal (StoppedPushed ("commit-g4", Blocked 429))
+    exitCode outcome |> should equal 2
+    let write = store.Writes () |> List.exactlyOne
+    write.Message |> should equal "resolution: 0 resolved, 0 retained, 1 gone"
+    write.Records |> should equal [ linkRecord 241 (Some now) None; linkRecord 242 None None ]
+
+[<Fact>]
+let ``another linkfire client error still stops the run`` () =
+    let store = fakeStore (Ok (snapshot [ linkRecord 241 None None; linkRecord 242 None None ])) (okWrite "unused")
+    let resolver, calls = resolverOf (dict [ urlOf 241, Error (ClientError 400) ])
+
+    let outcome, _ = run 7 store resolver
+
+    outcome |> should equal (StoppedFirst (ClientError 400))
+    exitCode outcome |> should equal 3
+    calls |> List.ofSeq |> should equal [ urlOf 241 ]
+    store.Writes () |> should be Empty
 
 // Per-run cap (ADR-71).
 

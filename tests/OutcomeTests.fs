@@ -32,6 +32,11 @@ let ``resolve errors carry their status only`` () =
     resolveErrorKind (Extraction "no services rendered") |> should equal "extraction"
 
 [<Fact>]
+let ``only 404 and 410 are gone statuses`` () =
+    [ 404; 410 ] |> List.forall isGoneStatus |> should equal true
+    [ 200; 400; 401; 403; 405; 409; 429; 451; 500 ] |> List.exists isGoneStatus |> should equal false
+
+[<Fact>]
 let ``http error statuses map to blocked, server and client errors and lower statuses to none`` () =
     for status in [ 401; 403; 429 ] do
         Expect.equal (Some (Blocked status)) (statusError status)

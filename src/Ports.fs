@@ -45,14 +45,19 @@ type ResolveError =
     | BrowserUnavailable of string
     | YouTubeUnresolved of detail: string   // YouTube Music answered with an unexpected HTTP status
 
+/// What one Linkfire page gave. PageGone is about that album only and never stops a run (ADR-74).
+type LinkfirePage =
+    | PageLinks of ProviderLinks
+    | PageGone of status: int    // HTTP 404 or 410
+
 type LinkfireResolver = {
-    Resolve : int -> string -> Task<Result<ProviderLinks, ResolveError>>   // episode number, linkfire URL
+    Resolve : int -> string -> Task<Result<LinkfirePage, ResolveError>>   // episode number, linkfire URL
 }
 
 /// What YouTube Music answered for one album. All three are about that album only and never stop a run (ADR-73).
 type BrowseLookup =
     | BrowseId of string                  // MPREb_...
-    | PlaylistNotFound                    // HTTP 404
+    | PlaylistNotFound                    // HTTP 404 or 410
     | UnreadablePage of detail: string    // 2xx, but no single browse ID for the album, or a body over the size cap
 
 /// Episode number, album list ID (OLAK5uy_...) -> what the playlist page says. An Error is a failed request (blocked,

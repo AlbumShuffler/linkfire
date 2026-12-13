@@ -40,7 +40,7 @@ let private crawlErrorText (errors: string list) : string =
 
 let private silentLogger : Logger = { Emit = fun _ _ _ -> () }
 
-let private resolveOnce (number: int) (url: string) : Task<Result<ProviderLinks, ResolveError>> =
+let private resolveOnce (number: int) (url: string) : Task<Result<LinkfirePage, ResolveError>> =
     task {
         let session = Adapters.LinkfireBrowser.create (Adapters.Pacer.create 0) silentLogger
         let! attempt =
@@ -98,7 +98,8 @@ let ``linkfire page resolves to at least one recognised provider link`` () : Tas
         | Error error ->
             let detail = Outcome.resolveErrorDetail error |> Option.defaultValue ""
             failwith $"Linkfire resolve failed for %s{url}: %s{Outcome.resolveErrorText error} %s{detail}"
-        | Ok links ->
+        | Ok (PageGone status) -> failwith $"Linkfire page %s{url} is gone (HTTP %i{status})"
+        | Ok (PageLinks links) ->
             let urls = Core.Providers.all |> List.choose (fun s -> s.Url links)
             Assert.NotEmpty urls
             let unrecognised = urls |> List.filter (fun u -> Core.Providers.isEmpty (Core.Providers.classify [ u ]))

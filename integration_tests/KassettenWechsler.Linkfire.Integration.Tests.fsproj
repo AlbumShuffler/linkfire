@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="LiveSupport.fs" />
     <Compile Include="LiveTests.fs" />
+    <Compile Include="BrowserTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

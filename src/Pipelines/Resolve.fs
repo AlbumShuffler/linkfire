@@ -21,11 +21,21 @@ let private failRecord (ports: ResolvePorts) (record: Record) (url: string) (sta
           Log.Field.Kind, S (resolveErrorKind error); Log.Field.Status, status; Log.Field.Detail, detail; Log.Field.ElapsedMs, I elapsed ]
     log Warning Log.Event.RunStop [ Log.Field.Reason, S (resolveErrorKind error) ]
 
+/// One visited record: resolved (some fields possibly kept), or its Linkfire page is gone (ADR-74).
+type private Visit =
+    | Updated of record: Record * kind: ResolveKind
+    | LinkfireGone of record: Record
+
+let private recordOf (visit: Visit) : Record =
+    match visit with
+    | Updated (record, _) -> record
+    | LinkfireGone record -> record
+
 /// elapsed_ms covers the whole record, including the pacing wait that the adapters apply before each request.
-let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : Task<(Record * ResolveKind) list * ResolveError option> =
+let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : Task<Visit list * ResolveError option> =
     let log = ports.Log.Emit
     let total = queue.Length
-    let rec step (remaining: (Record * string) list) (acc: (Record * ResolveKind) list) =
+    let rec step (remaining: (Record * string) list) (acc: Visit list) =
         task {
             match remaining with
             | [] -> return List.rev acc, None
@@ -36,7 +46,16 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                 | Error error ->
                     failRecord ports record url Service.Linkfire error (millisecondsBetween started (ports.Clock.UtcNow()))
                     return List.rev acc, Some error
-                | Ok links ->
+                | Ok (PageGone status) ->
+                    let finished = ports.Clock.UtcNow()
+                    log Warning Log.Event.RecordLinkfireGone
+                        [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Status, I status
+                          Log.Field.ElapsedMs, I (millisecondsBetween started finished) ]
+                    log Info Log.Event.ResolveProgress [ Log.Field.Done, I (acc.Length + 1); Log.Field.Total, I total ]
+                    // Links stay as they are. LastChecked moves, so the record waits for the re-check window instead of
+                    // heading the queue on every run (ADR-74).
+                    return! step rest (LinkfireGone { record with LastChecked = Some finished } :: acc)
+                | Ok (PageLinks links) ->
                     match! derive ports.YouTube record.Number record.Links.YouTube (links.YouTube |> Option.map _.Url) with
                     | Error error ->
                         failRecord ports record url Service.YouTube error (millisecondsBetween started (ports.Clock.UtcNow()))
@@ -69,7 +88,7 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
                         | Retained kept ->
                             log Info Log.Event.RecordRetain [ Log.Field.Number, I record.Number; Log.Field.Url, S url; Log.Field.Kept, S (Log.listValue kept) ]
                         log Info Log.Event.ResolveProgress [ Log.Field.Done, I (acc.Length + 1); Log.Field.Total, I total ]
-                        return! step rest ((updated, kind) :: acc)
+                        return! step rest (Updated (updated, kind) :: acc)
         }
     step queue []
 
@@ -77,7 +96,8 @@ let private resolveAll (ports: ResolvePorts) (queue: (Record * string) list) : T
 /// MaxRecords is the per-run cap (ADR-71): at most that many due records are resolved; the rest wait for a later run.
 type Settings = { RecheckDays: int; MaxRecords: int }
 
-/// Reaching the cap is a normal end: the records resolved so far are pushed and the outcome is Pushed.
+/// Reaching the cap is a normal end: the records resolved so far are pushed and the outcome is Pushed. A gone Linkfire page
+/// is not a stop; its LastChecked bump is written like a resolved record, so a stop after it is StoppedPushed (ADR-74).
 let run (settings: Settings) (ports: ResolvePorts) : Task<RunOutcome> =
     task {
         let log = ports.Log.Emit
@@ -101,14 +121,14 @@ let run (settings: Settings) (ports: ResolvePorts) : Task<RunOutcome> =
                 | Some error, [] -> return StoppedFirst error
                 | _, [] -> return CleanNoOp
                 | _ ->
-                    let retained =
-                        resolved
-                        |> List.filter (fun (_, kind) -> match kind with Retained _ -> true | Resolved -> false)
-                        |> List.length
+                    let kinds = resolved |> List.choose (function Updated (_, kind) -> Some kind | LinkfireGone _ -> None)
+                    let retained = kinds |> List.filter (function Retained _ -> true | Resolved -> false) |> List.length
+                    let gone = resolved.Length - kinds.Length
+                    let counts = $"resolution: %i{kinds.Length} resolved, %i{retained} retained"
                     let request : WriteRequest =
                         { BaseSha = snapshot.BaseSha
-                          Records = Core.Resolution.merge snapshot.Records (resolved |> List.map fst)
-                          Message = $"resolution: %i{resolved.Length} resolved, %i{retained} retained" }
+                          Records = Core.Resolution.merge snapshot.Records (resolved |> List.map recordOf)
+                          Message = if gone = 0 then counts else $"%s{counts}, %i{gone} gone" }
                     match! ports.Store.Write request with
                     | Ok commit ->
                         log Info Log.Event.PushOk [ Log.Field.Commit, S commit; Log.Field.Message, S request.Message ]

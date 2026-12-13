@@ -42,6 +42,7 @@ let ``log event names are pinned`` () =
               "RecordOk", "record.ok"
               "RecordRetain", "record.retain"
               "RecordFail", "record.fail"
+              "RecordLinkfireGone", "record.linkfire_gone"
               "RecordYouTubeSkip", "record.youtube_skip"
               "RecordYouTubeUnresolved", "record.youtube_unresolved"
               "PushOk", "push.ok"

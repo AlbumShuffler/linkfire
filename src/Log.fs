@@ -91,6 +91,9 @@ module Event =
     let RecordFail = "record.fail"
 
     [<Literal>]
+    let RecordLinkfireGone = "record.linkfire_gone"
+
+    [<Literal>]
     let RecordYouTubeSkip = "record.youtube_skip"
 
     [<Literal>]
